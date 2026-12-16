@@ -2,6 +2,8 @@
 
 import random
 
+from .money import format_money
+
 
 def damage_player_percent(player, percent, minimum_damage=1):
     current_health = player.get("current_health", 100)
@@ -22,11 +24,11 @@ def event_scorpion_sting(player, travel):
     )
 
 
-def event_heat_exhaustion(player, travel):
+def event_samum(player, travel):
     damage = damage_player_percent(player, 0.20)
 
     return (
-        "The sun beats down without mercy. Heat exhaustion slows your steps.\n"
+        "The samum, the burning desert wind, sweeps over the road.\n"
         f"You lose {damage} health.\n"
         f"Current health: {player['current_health']}."
     )
@@ -49,7 +51,7 @@ def event_abandoned_pouch(player, travel):
 
     return (
         "You notice a half-buried leather pouch near the roadside.\n"
-        f"Inside, you find {gold_found} gold."
+        f"Inside, you find {format_money(gold_found)}."
     )
 
 
@@ -72,11 +74,11 @@ TRAVEL_EVENTS = [
         "handler": event_scorpion_sting,
     },
     {
-        "id": "heat_exhaustion",
-        "name": "Heat Exhaustion",
+        "id": "samum",
+        "name": "Samum",
         "weight": 3,
         "min_danger": 1,
-        "handler": event_heat_exhaustion,
+        "handler": event_samum,
     },
     {
         "id": "lost_in_dunes",

@@ -1,54 +1,97 @@
+from math import ceil
+
+from .levels import max_camels
+from .money import format_money
+
 CAMEL_BUY_PRICE = 50
 CAMEL_SELL_PRICE = 30
 CAMEL_CAPACITY = 10  # units of cargo per camel
-
-
-DEFAULT_CARAVAN = {
-    "camels": 0,
-    "cargo": {},  # {"Spices": 5, "Silk": 2, ...}
-}
-
-
-def get_caravan(player):
-    if "caravan" not in player:
-        player["caravan"] = {"camels": 0, "cargo": {}}
-
-    if "cargo" not in player["caravan"]:
-        player["caravan"]["cargo"] = {}
-
-    return player["caravan"]
+PACK_CAPACITY = 10  # units the player can carry without camels
 
 
 def caravan_capacity(player):
-    caravan = get_caravan(player)
-    return caravan["camels"] * CAMEL_CAPACITY
+    return player["caravan"]["camels"] * CAMEL_CAPACITY
 
 
 def caravan_cargo_total(player):
-    caravan = get_caravan(player)
-    return sum(caravan["cargo"].values())
+    return sum(player["caravan"]["cargo"].values())
 
 
 def caravan_free_space(player):
-    return caravan_capacity(player) - caravan_cargo_total(player)
+    return max(0, caravan_capacity(player) - caravan_cargo_total(player))
+
+
+def pack_total(player):
+    return sum(player["trade_inventory"].values())
+
+
+def pack_free_space(player):
+    return max(0, PACK_CAPACITY - pack_total(player))
+
+
+def goods_owned(player, item_name):
+    return player["trade_inventory"].get(item_name, 0) + player["caravan"]["cargo"].get(
+        item_name, 0
+    )
+
+
+def _change_cargo(player, item_name, amount):
+    cargo = player["caravan"]["cargo"]
+    cargo[item_name] = cargo.get(item_name, 0) + amount
+    if cargo[item_name] <= 0:
+        del cargo[item_name]
+
+
+def add_goods(player, item_name, quantity):
+    """Fill the pack first, then the camels. The caller checks the space."""
+    to_pack = min(quantity, pack_free_space(player))
+    player["trade_inventory"][item_name] = (
+        player["trade_inventory"].get(item_name, 0) + to_pack
+    )
+    if quantity > to_pack:
+        _change_cargo(player, item_name, quantity - to_pack)
+
+
+def remove_goods(player, item_name, quantity):
+    """Take from the camels first: that is the part robbers can steal."""
+    from_camels = min(quantity, player["caravan"]["cargo"].get(item_name, 0))
+    if from_camels:
+        _change_cargo(player, item_name, -from_camels)
+    if quantity > from_camels:
+        player["trade_inventory"][item_name] -= quantity - from_camels
+
+
+def lose_cargo(player, fraction):
+    """Lose part of every good on the camels. Returns a description, or ""."""
+    lost = []
+
+    for item_name, quantity in list(player["caravan"]["cargo"].items()):
+        amount = ceil(quantity * fraction)
+        _change_cargo(player, item_name, -amount)
+        lost.append(f"{amount} {item_name}")
+
+    return ", ".join(lost)
 
 
 def buy_camel(player, quantity=1):
+    limit = max_camels(player)
+
+    if player["caravan"]["camels"] + quantity > limit:
+        return f"At level {player['level']} you can lead at most {limit} camels."
+
     total_cost = CAMEL_BUY_PRICE * quantity
 
     if player["gold"] < total_cost:
-        return (
-            f"Not enough gold. You need {total_cost} gold to buy {quantity} camel(s)."
-        )
+        return f"You need {format_money(total_cost)} to buy {quantity} camel(s)."
 
     player["gold"] -= total_cost
-    get_caravan(player)["camels"] += quantity
+    player["caravan"]["camels"] += quantity
 
-    return f"You bought {quantity} camel(s) for {total_cost} gold."
+    return f"You bought {quantity} camel(s) for {format_money(total_cost)}."
 
 
 def sell_camel(player, quantity=1):
-    caravan = get_caravan(player)
+    caravan = player["caravan"]
 
     if caravan["camels"] < quantity:
         return f"You don't have {quantity} camel(s) to sell."
@@ -61,57 +104,47 @@ def sell_camel(player, quantity=1):
         return (
             f"Cannot sell {quantity} camel(s) — your cargo ({cargo_total} units) "
             f"would exceed the remaining capacity ({capacity_after} units). "
-            f"Unload some goods first."
+            f"Unload or sell some goods first."
         )
 
     total_earned = CAMEL_SELL_PRICE * quantity
     caravan["camels"] -= quantity
     player["gold"] += total_earned
 
-    return f"You sold {quantity} camel(s) for {total_earned} gold."
+    return f"You sold {quantity} camel(s) for {format_money(total_earned)}."
 
 
 def load_cargo(player, item_name, quantity=1):
-    """Move goods from trade_inventory onto the caravan."""
+    """Move goods from the pack onto the camels."""
+    in_pack = player["trade_inventory"].get(item_name, 0)
 
-    if item_name not in player.get("trade_inventory", {}):
-        return "You don't have that item."
-
-    in_inventory = player["trade_inventory"].get(item_name, 0)
-
-    if in_inventory < quantity:
-        return f"You only have {in_inventory} {item_name} in your pack."
+    if in_pack < quantity:
+        return f"You only have {in_pack} {item_name} in your pack."
 
     free = caravan_free_space(player)
 
     if free < quantity:
-        return (
-            f"Not enough caravan space. "
-            f"Free capacity: {free} unit(s). Buy more camels to carry more."
-        )
+        return f"Your camels only have room for {free} more unit(s)."
 
     player["trade_inventory"][item_name] -= quantity
-
-    caravan = get_caravan(player)
-    caravan["cargo"][item_name] = caravan["cargo"].get(item_name, 0) + quantity
+    _change_cargo(player, item_name, quantity)
 
     return f"Loaded {quantity} {item_name} onto the caravan."
 
 
 def unload_cargo(player, item_name, quantity=1):
-    """Move goods from the caravan back into trade_inventory."""
-
-    caravan = get_caravan(player)
-    on_caravan = caravan["cargo"].get(item_name, 0)
+    """Move goods from the camels into the pack."""
+    on_caravan = player["caravan"]["cargo"].get(item_name, 0)
 
     if on_caravan < quantity:
         return f"The caravan only has {on_caravan} {item_name} loaded."
 
-    caravan["cargo"][item_name] -= quantity
+    free = pack_free_space(player)
 
-    if caravan["cargo"][item_name] == 0:
-        del caravan["cargo"][item_name]
+    if free < quantity:
+        return f"Your pack only has room for {free} more unit(s)."
 
+    _change_cargo(player, item_name, -quantity)
     player["trade_inventory"][item_name] = (
         player["trade_inventory"].get(item_name, 0) + quantity
     )

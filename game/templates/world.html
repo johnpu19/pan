@@ -162,13 +162,26 @@
             <p>Route: {{ player.travel.route_name }}</p>
             <p>Progress: {{ player.travel.progress }} / {{ player.travel.distance }}</p>
             <p>Danger: {{ player.travel.danger }}</p>
+            {% if player.travel.escort %}<p>An escort rides with you.</p>{% endif %}
+            {% if not player.travel.encounter %}
             <form method="post" action="{{ url_for('action') }}">
                 <input type="hidden" name="return_to" value="world">
                 <button type="submit" name="action" value="Continue Travel">Continue Travel</button>
             </form>
+            {% endif %}
         {% else %}
             <p>Current city: <strong>{{ MAP[player.city].name }}</strong></p>
             <p>{{ MAP[player.city].description }}</p>
+            <table>
+                <tr><th>City</th><th>Makes (cheap there)</th><th>Wants (pays well)</th></tr>
+                {% for city_id, specialty in SPECIALTIES.items() %}
+                    <tr>
+                        <td>{{ MAP[city_id].name }}</td>
+                        <td>{{ specialty.makes | join(", ") }}</td>
+                        <td>{{ specialty.wants | join(", ") }}</td>
+                    </tr>
+                {% endfor %}
+            </table>
             {% if available_destinations %}
                 <p style="color:#5a4020; font-size:13px"><em>Click a city on the map to travel there, or use the buttons below.</em></p>
                 {% for dest_id, route in available_destinations.items() %}
@@ -181,6 +194,11 @@
                             — Distance {{ route.distance }}
                             — Danger {{ route.danger }}
                         </button>
+                        {% if can_hire_escort %}
+                            <button type="submit" name="action" value="Travel With Escort">
+                                With escort ({{ escort_cost(route) | money }})
+                            </button>
+                        {% endif %}
                     </form>
                 {% endfor %}
             {% endif %}

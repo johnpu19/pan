@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Medieval RPG</title>
+    <title>Caravans of Baghdad</title>
     <style>
         body {
             font-family: 'Georgia', serif;
@@ -146,7 +146,10 @@ Renders a <select> that restores the last submitted value from last_form.
                 {% endif %}
             </span>
             <span>❤ <strong>{{ player.current_health }}/{{ total_stats.max_health }}</strong></span>
-            <span>💰 <strong>{{ player.gold }}</strong></span>
+            <span>💰 <strong>{{ player.gold | money }}</strong></span>
+            <span>Level <strong>{{ player.level }}</strong>{% if player.level < MAX_LEVEL %} ({{ player.xp }}/{{ xp_needed }} XP){% endif %}</span>
+            <span>🎒 <strong>{{ pack_total }}/{{ PACK_CAPACITY }}</strong></span>
+            <span>🐪 <strong>{{ caravan_cargo_total }}/{{ caravan_capacity }}</strong></span>
             <span>Rep: <strong>{{ player.reputation }}</strong></span>
         </div>
     </div>
@@ -154,7 +157,7 @@ Renders a <select> that restores the last submitted value from last_form.
     <div class="nav">
         <a href="{{ url_for('character') }}" class="{% if active_page == 'character' %}active{% endif %}">Character</a>
         <a href="{{ url_for('world') }}"     class="{% if active_page == 'world'     %}active{% endif %}">World & Travel</a>
-        <a href="{{ url_for('market') }}"    class="{% if active_page == 'market'    %}active{% endif %}">Market & Actions</a>
+        <a href="{{ url_for('market') }}"    class="{% if active_page == 'market'    %}active{% endif %}">Souq & City</a>
         <a href="{{ url_for('caravan') }}"   class="{% if active_page == 'caravan'   %}active{% endif %}">Caravan</a>
     </div>
 
@@ -163,6 +166,23 @@ Renders a <select> that restores the last submitted value from last_form.
         {% if message %}
             <div class="message">
                 <strong>{{ message }}</strong>
+            </div>
+        {% endif %}
+
+        {% if player.travel.encounter %}
+            {% set encounter = player.travel.encounter %}
+            <div class="section">
+                <h3>{{ encounter.enemy }} on the road!</h3>
+                <p>If you lose the fight, you lose a fifth of your money and half the cargo on your camels.
+                    Goods in your pack are safe.</p>
+                <form method="post" action="{{ url_for('action') }}">
+                    <input type="hidden" name="return_to" value="{{ active_page }}">
+                    <button type="submit" name="action" value="RoadFight">Fight</button>
+                    {% if encounter.toll is not none %}
+                        <button type="submit" name="action" value="RoadPay">Pay {{ encounter.toll | money }}</button>
+                    {% endif %}
+                    <button type="submit" name="action" value="RoadFlee">Flee ({{ flee_chance }}% to escape unharmed)</button>
+                </form>
             </div>
         {% endif %}
 

@@ -16,7 +16,8 @@
             <li>Armor: {{ total_stats.armor }}</li>
             <li>Hit Chance: {{ total_stats.hit_chance }}%</li>
             <li>Dodge Chance: {{ total_stats.dodge_chance }}%</li>
-            <li>Gold: {{ player.gold }}</li>
+            <li>Money: {{ player.gold | money }}</li>
+            <li>Level: {{ player.level }}{% if player.level < MAX_LEVEL %} ({{ player.xp }} / {{ xp_needed }} XP){% endif %}</li>
             <li>Reputation: {{ player.reputation }}</li>
             <li>Trade XP: {{ player.trade_xp }}</li>
             <li>Trade Bonus: {{ (trade_bonus * 100) | round(1) }}% (max: 30%)</li>
@@ -78,8 +79,8 @@
 
                         <li>
                             {{ template.name }}
-                            — Value: {{ template.value }}
-                            — Sell: {{ template.value // 2 }}
+                            — Value: {{ template.value | money }}
+                            — Sell: {{ (template.value // 2) | money }}
 
                             {% if template.base_stats %}
                                 (
@@ -132,7 +133,7 @@
         <h3>Trade Goods</h3>
         <ul>
             {% for item, qty in player.trade_inventory.items() %}
-                <li>{{ item }}: {{ qty }}</li>
+                <li>{{ item }}: {{ qty }} in pack, {{ player.caravan.cargo.get(item, 0) }} on camels</li>
             {% endfor %}
         </ul>
     </div>

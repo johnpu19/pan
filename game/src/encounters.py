@@ -1,0 +1,94 @@
+"""Robbers and worse on the road. The player chooses to fight, pay or flee."""
+
+import random
+
+from .caravan import caravan_cargo_total, lose_cargo
+from .combat import fight
+from .data import GOODS
+from .money import format_money
+from .utils import compute_total_stats
+
+ESCORT_ENEMY_HEALTH = 0.5
+
+
+def encounter_chance(player, travel):
+    """Percent per step. A loaded caravan attracts more attention."""
+    return travel["danger"] * 4 + min(10, caravan_cargo_total(player) // 3)
+
+
+def roll_encounter(player, travel):
+    if random.randint(1, 100) > encounter_chance(player, travel):
+        return None
+
+    enemies = ["Desert Bandit", "Ayyar"]
+    if travel["danger"] >= 3:
+        enemies.append("Ghul")
+    enemy = random.choice(enemies)
+
+    toll = None
+    if enemy != "Ghul":
+        cargo = player["caravan"]["cargo"]
+        cargo_value = sum(GOODS.get(good, 0) * qty for good, qty in cargo.items())
+        toll = 10 + cargo_value // 5
+
+    travel["encounter"] = {"enemy": enemy, "toll": toll}
+
+    if enemy == "Ghul":
+        return "A ghul rises from the sand and blocks the road. It cannot be bribed."
+    if enemy == "Ayyar":
+        return f"One of the ayyarun steps onto the road and demands {format_money(toll)}."
+    return f"A desert bandit blocks the road and demands {format_money(toll)}."
+
+
+def flee_chance(player):
+    return min(85, 40 + compute_total_stats(player)["agility"] * 3)
+
+
+def resolve_encounter(player, action):
+    travel = player["travel"]
+    encounter = travel["encounter"]
+
+    if not encounter:
+        return "Nobody is blocking your way."
+
+    enemy = encounter["enemy"]
+
+    if action == "RoadPay":
+        toll = encounter["toll"]
+        if toll is None:
+            return f"The {enemy} has no use for money."
+        if player["gold"] < toll:
+            return f"You cannot pay {format_money(toll)}. Fight or flee!"
+        player["gold"] -= toll
+        travel["encounter"] = None
+        return f"You pay {format_money(toll)} and the {enemy} lets you pass."
+
+    travel["encounter"] = None
+
+    if action == "RoadFlee":
+        if random.randint(1, 100) <= flee_chance(player):
+            return f"You escape the {enemy}!"
+
+        damage = max(1, player["current_health"] // 5)
+        player["current_health"] = max(1, player["current_health"] - damage)
+        message = f"You get away from the {enemy}, but lose {damage} health."
+        lost = lose_cargo(player, 0.25)
+        return message + (f"\nCargo lost on the way: {lost}." if lost else "")
+
+    log = []
+    if travel["escort"]:
+        log.append("Your escort strikes first and weakens the enemy.")
+    won, fight_log = fight(
+        player, enemy, ESCORT_ENEMY_HEALTH if travel["escort"] else 1
+    )
+    log += fight_log
+
+    if not won:
+        gold_lost = player["gold"] // 5
+        player["gold"] -= gold_lost
+        log.append(f"You lose {format_money(gold_lost)}.")
+        lost = lose_cargo(player, 0.5)
+        if lost:
+            log.append(f"Cargo lost from your camels: {lost}.")
+
+    return "\n".join(log)

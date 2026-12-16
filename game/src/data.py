@@ -1,35 +1,43 @@
-# game/data.py
-
-CITIES = {
-    "baghdad": {
-        "Spices": {"buy": 10, "sell": 7},
-        "Silk": {"buy": 30, "sell": 25},
-        "Dates": {"buy": 5, "sell": 3},
-        "Carpets": {"buy": 20, "sell": 15},
-        "Incense": {"buy": 12, "sell": 9},
-    },
-
-    "damascus": {
-        "Spices": {"buy": 11, "sell": 8},
-        "Silk": {"buy": 26, "sell": 22},
-        "Dates": {"buy": 6, "sell": 4},
-        "Carpets": {"buy": 18, "sell": 14},
-        "Incense": {"buy": 13, "sell": 10},
-    },
-
-    "aleppo": {
-        "Spices": {"buy": 9, "sell": 7},
-        "Silk": {"buy": 24, "sell": 20},
-        "Dates": {"buy": 7, "sell": 5},
-        "Carpets": {"buy": 16, "sell": 13},
-        "Incense": {"buy": 15, "sell": 11},
-    },
-
-    "mosul": {
-        "Spices": {"buy": 13, "sell": 10},
-        "Silk": {"buy": 32, "sell": 27},
-        "Dates": {"buy": 4, "sell": 3},
-        "Carpets": {"buy": 23, "sell": 18},
-        "Incense": {"buy": 10, "sell": 8},
-    },
+# Typical price of each trade good, in dirhams.
+GOODS = {
+    "Spices": 12,
+    "Silk": 30,
+    "Dates": 8,
+    "Carpets": 22,
+    "Incense": 14,
 }
+
+# Every road has something worth carrying in both directions.
+SPECIALTIES = {
+    "baghdad": {"makes": ["Dates", "Spices"], "wants": ["Carpets", "Incense"]},
+    "damascus": {"makes": ["Incense"], "wants": ["Spices", "Silk", "Carpets"]},
+    "aleppo": {"makes": ["Silk"], "wants": ["Incense", "Carpets"]},
+    "mosul": {"makes": ["Carpets"], "wants": ["Silk", "Dates", "Incense"]},
+}
+
+MAKES_FACTOR = 0.6
+WANTS_FACTOR = 1.5
+
+# With the 30% trade bonus cap, anything above 0.7 / 1.3 = 0.538 would let
+# players buy and resell in the same city at a profit.
+SELL_FACTOR = 0.5
+
+
+def _city_prices(specialty):
+    prices = {}
+
+    for good, base in GOODS.items():
+        if good in specialty["makes"]:
+            factor = MAKES_FACTOR
+        elif good in specialty["wants"]:
+            factor = WANTS_FACTOR
+        else:
+            factor = 1
+
+        buy = round(base * factor)
+        prices[good] = {"buy": buy, "sell": round(buy * SELL_FACTOR)}
+
+    return prices
+
+
+CITIES = {city: _city_prices(spec) for city, spec in SPECIALTIES.items()}

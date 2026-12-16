@@ -1,94 +1,81 @@
-# game/travel.py
-
+from .encounters import roll_encounter
+from .levels import ESCORT_LEVEL, add_xp
 from .map import MAP
+from .money import format_money
+from .player import DEFAULT_TRAVEL
 from .travel_events import roll_travel_event
 
-
-DEFAULT_TRAVEL = {
-    "active": False,
-    "from": None,
-    "to": None,
-    "progress": 0,
-    "distance": 0,
-    "danger": 0,
-    "route_name": None,
-}
-
-
-def reset_travel():
-    return DEFAULT_TRAVEL.copy()
+ESCORT_COST_PER_DAY = 8
+XP_PER_DAY = 3
 
 
 def get_available_destinations(player):
-    city_id = player.get("city", "baghdad").lower()
-
-    if city_id not in MAP:
-        city_id = "baghdad"
-        player["city"] = city_id
-
-    return MAP[city_id]["connections"]
+    return {
+        city_id: route
+        for city_id, route in MAP[player["city"]]["connections"].items()
+        if player["level"] >= route.get("min_level", 1)
+    }
 
 
-def start_travel(player, destination_id):
-    current_city = player.get("city", "baghdad").lower()
+def escort_cost(route):
+    return route["distance"] * ESCORT_COST_PER_DAY
 
-    if current_city not in MAP:
-        current_city = "baghdad"
-        player["city"] = current_city
 
-    if "travel" not in player:
-        player["travel"] = reset_travel()
-
+def start_travel(player, destination_id, escort=False):
     if player["travel"]["active"]:
         return "You are already traveling."
 
     if not destination_id:
         return "No destination selected."
 
-    if destination_id not in MAP[current_city]["connections"]:
+    route = get_available_destinations(player).get(destination_id)
+    if route is None:
         return "You cannot travel there from here."
 
-    route = MAP[current_city]["connections"][destination_id]
+    if escort:
+        if player["level"] < ESCORT_LEVEL:
+            return f"Escorts only work for merchants of level {ESCORT_LEVEL} or higher."
+        cost = escort_cost(route)
+        if player["gold"] < cost:
+            return f"You need {format_money(cost)} to hire an escort."
+        player["gold"] -= cost
 
     player["travel"] = {
+        **DEFAULT_TRAVEL,
         "active": True,
-        "from": current_city,
+        "from": player["city"],
         "to": destination_id,
-        "progress": 0,
         "distance": route["distance"],
         "danger": route["danger"],
         "route_name": route["route_name"],
+        "escort": escort,
     }
 
-    return f"You leave {MAP[current_city]['name']} for {MAP[destination_id]['name']}."
+    message = f"You leave {MAP[player['city']]['name']} for {MAP[destination_id]['name']}"
+    return message + (" with an escort." if escort else ".")
 
 
 def continue_travel(player):
-    if "travel" not in player:
-        player["travel"] = reset_travel()
-
     travel = player["travel"]
 
     if not travel["active"]:
         return "You are not currently traveling."
 
-    messages = []
-
     travel["progress"] += 1
-
-    messages.append(f"You continue along the {travel['route_name']}.")
+    messages = [f"You continue along the {travel['route_name']}."]
 
     event_message = roll_travel_event(player, travel)
-
     if event_message:
         messages.append(event_message)
 
     if travel["progress"] >= travel["distance"]:
-        destination = travel["to"]
-
-        player["city"] = destination
-        player["travel"] = reset_travel()
-
-        messages.append(f"You arrive in {MAP[destination]['name']}.")
+        player["city"] = travel["to"]
+        player["travel"] = dict(DEFAULT_TRAVEL)
+        messages.append(f"You arrive in {MAP[player['city']]['name']}.")
+        messages += add_xp(player, travel["distance"] * XP_PER_DAY)
+    elif not event_message:
+        encounter_message = roll_encounter(player, travel)
+        if encounter_message:
+            messages.append(encounter_message)
 
     return "\n".join(messages)

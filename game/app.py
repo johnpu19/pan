@@ -41,7 +41,7 @@ from src.storage import (
 )
 from src.travel import escort_cost, get_available_destinations
 from src.utils import compute_total_stats, get_market, get_trade_bonus
-from src.world import get_rep, rep_tier
+from src.world import get_rep, recent_events, rep_tier
 
 PAGES = ("character", "world", "market", "caravan")
 
@@ -149,6 +149,7 @@ def caravan():
 def market():
     return render_page(
         "market",
+        events=lambda player: recent_events(player["city"]),
         market=get_market,
         enemies=lambda player: CITY_ENEMIES,
         UNITS_PER_REP=lambda player: UNITS_PER_REP,

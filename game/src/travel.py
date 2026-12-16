@@ -4,6 +4,7 @@ from .map import MAP
 from .money import format_money
 from .player import DEFAULT_TRAVEL
 from .travel_events import roll_travel_event
+from .world import record_event
 
 ESCORT_COST_PER_DAY = 8
 XP_PER_DAY = 3
@@ -40,6 +41,16 @@ def start_travel(player, destination_id, escort=False):
             return f"You need {format_money(cost)} to hire an escort."
         player["gold"] -= cost
 
+    with_escort = " with an escort" if escort else ""
+    record_event(
+        "depart",
+        f"{player['name']} left {MAP[player['city']]['name']} "
+        f"for {MAP[destination_id]['name']}{with_escort}.",
+        player_id=player["id"],
+        city_id=player["city"],
+        data={"to": destination_id, "escort": escort},
+    )
+
     player["travel"] = {
         **DEFAULT_TRAVEL,
         "active": True,
@@ -51,8 +62,10 @@ def start_travel(player, destination_id, escort=False):
         "escort": escort,
     }
 
-    message = f"You leave {MAP[player['city']]['name']} for {MAP[destination_id]['name']}"
-    return message + (" with an escort." if escort else ".")
+    return (
+        f"You leave {MAP[player['city']]['name']} "
+        f"for {MAP[destination_id]['name']}{with_escort}."
+    )
 
 
 def continue_travel(player):
@@ -72,6 +85,14 @@ def continue_travel(player):
         player["city"] = travel["to"]
         player["travel"] = dict(DEFAULT_TRAVEL)
         player["visit_trade_rep"] = 0
+        record_event(
+            "arrive",
+            f"{player['name']} arrived in {MAP[player['city']]['name']} "
+            f"from {MAP[travel['from']]['name']}.",
+            player_id=player["id"],
+            city_id=player["city"],
+            data={"from": travel["from"]},
+        )
         messages.append(f"You arrive in {MAP[player['city']]['name']}.")
         messages += add_xp(player, travel["distance"] * XP_PER_DAY)
     elif not event_message:

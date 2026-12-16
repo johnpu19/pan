@@ -13,7 +13,7 @@ from .levels import add_xp
 from .map import MAP
 from .money import format_money
 from .player import create_new_player, load_player, normalize_player
-from .storage import load_save, transaction, write_save
+from .storage import execute, load_save, transaction, write_save
 from .utils import compute_total_stats, get_market, get_trade_bonus
 from .world import change_rep, get_rep, recent_events, record_event, rep_tier, road_id
 
@@ -206,6 +206,65 @@ class RoadTests(GameTest):
             _, player = handle_action("RoadFlee", self.player)
         self.assertEqual(player["caravan"]["cargo"], {"Silk": 6})
         self.assertEqual(player["current_health"], 80)
+
+
+class EventTests(GameTest):
+    def road_events(self):
+        return execute(
+            "SELECT kind, summary, city_id FROM events WHERE road_id = ? ORDER BY id",
+            ("baghdad-mosul",),
+        ).fetchall()
+
+    def test_trades(self):
+        _, player = handle_action("Buy", new_player(), "Dates", 4)
+        handle_action("Sell", player, "Dates", 3)
+        handle_action("Buy", player, "Silk", 9999)  # refused, so no event
+        events = recent_events("baghdad")
+        self.assertEqual(
+            [(e["kind"], e["summary"]) for e in events],
+            [("trade", "Jan sold 3 Dates in Baghdad."),
+             ("trade", "Jan bought 4 Dates in Baghdad.")],
+        )
+        self.assertEqual(events[1]["data"]["quantity"], 4)
+
+    def test_departure_and_arrival(self):
+        _, player = handle_action("Travel", new_player(), destination="mosul")
+        player["travel"]["progress"] = 2
+        with patch("src.travel.roll_travel_event", return_value=None):
+            handle_action("Continue Travel", player)
+        for city, kind, summary in (
+            ("baghdad", "depart", "Jan left Baghdad for Mosul."),
+            ("mosul", "arrive", "Jan arrived in Mosul from Baghdad."),
+        ):
+            event, = recent_events(city)
+            self.assertEqual((event["kind"], event["summary"]), (kind, summary))
+
+    def test_city_fights(self):
+        for won, verb in ((True, "defeated"), (False, "was beaten by")):
+            with patch("src.actions.fight", return_value=(won, [])):
+                handle_action("Fight", new_player(), "Ayyar")
+            event = recent_events("baghdad")[0]
+            self.assertEqual(event["kind"], "fight")
+            self.assertEqual(event["summary"], f"Jan {verb} an Ayyar in Baghdad.")
+
+    def test_road_encounters(self):
+        for won in (True, False):
+            with patch("src.encounters.fight", return_value=(won, [])):
+                handle_action("RoadFight", on_the_road(new_player()))
+        for roll in (1, 100):
+            with patch("src.encounters.random.randint", return_value=roll):
+                handle_action("RoadFlee", on_the_road(new_player()))
+        handle_action("RoadPay", on_the_road(new_player()))
+        self.assertEqual(self.road_events(), [
+            (kind, f"Jan {text} a Desert Bandit on the Tigris road.", None)
+            for kind, text in (
+                ("fight", "drove off"),
+                ("fight", "was robbed by"),
+                ("encounter", "escaped"),
+                ("encounter", "barely got away from"),
+                ("encounter", "paid off"),
+            )
+        ])
 
 
 class LevelTests(GameTest):

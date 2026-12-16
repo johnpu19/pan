@@ -5,9 +5,10 @@ import random
 from .caravan import caravan_cargo_total, lose_cargo
 from .combat import fight
 from .data import GOODS
+from .enemies import with_article
 from .money import format_money
 from .utils import compute_total_stats
-from .world import earn_rep
+from .world import earn_rep, event_place, record_event
 
 ESCORT_ENEMY_HEALTH = 0.5
 
@@ -45,6 +46,17 @@ def flee_chance(player):
     return min(85, 40 + compute_total_stats(player)["agility"] * 3)
 
 
+def _record(player, kind, text, enemy, **data):
+    """Write "<player> <text> on the <road>." to the road's history."""
+    record_event(
+        kind,
+        f"{player['name']} {text} on the {player['travel']['route_name']}.",
+        player_id=player["id"],
+        **event_place(player),
+        data={"enemy": enemy, **data},
+    )
+
+
 def resolve_encounter(player, action):
     travel = player["travel"]
     encounter = travel["encounter"]
@@ -62,18 +74,25 @@ def resolve_encounter(player, action):
             return f"You cannot pay {format_money(toll)}. Fight or flee!"
         player["gold"] -= toll
         travel["encounter"] = None
+        _record(player, "encounter", f"paid off {with_article(enemy)}", enemy,
+                outcome="paid", toll=toll)
         return f"You pay {format_money(toll)} and the {enemy} lets you pass."
 
     travel["encounter"] = None
 
     if action == "RoadFlee":
         if random.randint(1, 100) <= flee_chance(player):
+            _record(player, "encounter", f"escaped {with_article(enemy)}", enemy,
+                    outcome="escaped")
             return f"You escape the {enemy}!"
 
         damage = max(1, player["current_health"] // 5)
         player["current_health"] = max(1, player["current_health"] - damage)
         message = f"You get away from the {enemy}, but lose {damage} health."
         lost = lose_cargo(player, 0.25)
+        _record(player, "encounter",
+                f"barely got away from {with_article(enemy)}", enemy,
+                outcome="hurt", cargo_lost=lost)
         return message + (f"\nCargo lost on the way: {lost}." if lost else "")
 
     log = []
@@ -85,6 +104,7 @@ def resolve_encounter(player, action):
     log += fight_log
 
     if won:
+        _record(player, "fight", f"drove off {with_article(enemy)}", enemy, won=True)
         for city_id in (travel["from"], travel["to"]):
             log += earn_rep(player, city_id, 1)
     else:
@@ -92,6 +112,8 @@ def resolve_encounter(player, action):
         player["gold"] -= gold_lost
         log.append(f"You lose {format_money(gold_lost)}.")
         lost = lose_cargo(player, 0.5)
+        _record(player, "fight", f"was robbed by {with_article(enemy)}", enemy,
+                won=False, gold_lost=gold_lost, cargo_lost=lost)
         if lost:
             log.append(f"Cargo lost from your camels: {lost}.")
 

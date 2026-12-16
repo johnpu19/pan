@@ -122,6 +122,11 @@ ENEMY_GENERATORS = {
     "Ghul": generate_ghul,
 }
 
+
+def with_article(enemy_name):
+    return ("an " if enemy_name[0] in "AEIOU" else "a ") + enemy_name
+
+
 # The ghul is only met on the road.
 CITY_ENEMIES = [name for name in ENEMY_GENERATORS if name != "Ghul"]
 

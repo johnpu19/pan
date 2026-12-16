@@ -2,6 +2,7 @@
 
 import random
 
+from .levels import add_xp
 from .money import format_money
 
 
@@ -56,12 +57,10 @@ def event_abandoned_pouch(player, travel):
 
 
 def event_helpful_caravan(player, travel):
-    reputation_gain = random.randint(1, 3)
-    player["reputation"] = player.get("reputation", 0) + reputation_gain
+    xp_lines = add_xp(player, 5)
 
-    return (
-        "You share the road with a friendly caravan for part of the journey.\n"
-        f"Word of your good conduct spreads. Reputation +{reputation_gain}."
+    return "\n".join(
+        ["You share the road with a friendly caravan and swap stories."] + xp_lines
     )
 
 

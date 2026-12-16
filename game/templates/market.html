@@ -33,6 +33,9 @@
             </table>
             <p>Prices include your {{ (trade_bonus * 100) | round(1) }}% trade bonus.
                 Buy where goods are made and sell where they are in demand.</p>
+            <p>Every {{ UNITS_PER_REP }} units in one trade raise your standing here by 1, up to
+                {{ MAX_TRADE_REP_PER_VISIT }} per visit
+                ({{ player.visit_trade_rep }}/{{ MAX_TRADE_REP_PER_VISIT }} this visit).</p>
 
             <form method="post" action="{{ url_for('action') }}">
                 <input type="hidden" name="return_to" value="market">

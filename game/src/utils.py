@@ -1,6 +1,7 @@
 from .data import CITIES
 from .items import get_template
 from .stats import merge_stats, derive_stats_from_base
+from .world import get_rep
 
 MAX_TRADE_BONUS = 0.30
 
@@ -37,15 +38,16 @@ def compute_total_stats(player):
 
 
 def get_trade_bonus(player):
+    """Depends on the city: good standing there means better prices."""
     intellect = compute_total_stats(player).get("intellect", 0)
-    reputation = player.get("reputation", 0)
+    standing = max(0, get_rep(player["id"], player["city"]))
     trade_xp = player.get("trade_xp", 0)
 
     intellect_bonus = intellect * 0.005          # 0.5% per point
-    reputation_bonus = reputation * 0.003        # 0.3% per point
+    standing_bonus = standing * 0.003            # 0.3% per point
     trade_xp_bonus = (trade_xp // 10) * 0.002    # 0.2% per 10 XP
 
-    return min(intellect_bonus + reputation_bonus + trade_xp_bonus, MAX_TRADE_BONUS)
+    return min(intellect_bonus + standing_bonus + trade_xp_bonus, MAX_TRADE_BONUS)
 
 
 def get_market(player):

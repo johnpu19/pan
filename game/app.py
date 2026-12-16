@@ -1,9 +1,18 @@
 import os
 import uuid
+from functools import wraps
 
 from flask import Flask, render_template, request, session, redirect, url_for
 
-from src.actions import TRAINABLE_SKILLS, handle_action, healer_cost, rest_cost, training_cost
+from src.actions import (
+    MAX_TRADE_REP_PER_VISIT,
+    TRAINABLE_SKILLS,
+    UNITS_PER_REP,
+    handle_action,
+    healer_cost,
+    rest_cost,
+    training_cost,
+)
 from src.caravan import (
     CAMEL_BUY_PRICE,
     CAMEL_SELL_PRICE,
@@ -22,10 +31,17 @@ from src.items import ITEM_TEMPLATES
 from src.levels import ESCORT_LEVEL, MAX_LEVEL, max_camels, xp_needed
 from src.map import MAP
 from src.money import format_money
-from src.player import create_new_player, normalize_player
-from src.storage import clear_message, delete_save, load_save, load_secret_key, write_save
+from src.player import create_new_player, load_player
+from src.storage import (
+    clear_message,
+    delete_save,
+    load_secret_key,
+    transaction,
+    write_save,
+)
 from src.travel import escort_cost, get_available_destinations
 from src.utils import compute_total_stats, get_market, get_trade_bonus
+from src.world import get_rep, rep_tier
 
 PAGES = ("character", "world", "market", "caravan")
 
@@ -36,26 +52,38 @@ app.config["DATABASE"] = os.path.join(app.instance_path, "game.db")
 app.jinja_env.filters["money"] = format_money
 
 
+def in_transaction(view):
+    """Run a whole page view or action as one database transaction."""
+
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        with transaction(app.config["DATABASE"]):
+            return view(*args, **kwargs)
+
+    return wrapper
+
+
 def get_player():
     """Returns (player, message waiting to be shown)."""
     save_id = session.get("save_id")
-    save = load_save(app.config["DATABASE"], save_id) if save_id else None
+    save = load_player(save_id) if save_id else None
 
     if save is None:
         session["save_id"] = uuid.uuid4().hex
-        player = create_new_player()
-        write_save(app.config["DATABASE"], session["save_id"], player)
+        player = create_new_player(session["save_id"])
+        write_save(session["save_id"], player)
         return player, None
 
-    player, message = save
-    return normalize_player(player), message
+    return save
 
 
+@in_transaction
 def render_page(page, **extra):
     player, message = get_player()
     if message:
-        clear_message(app.config["DATABASE"], session["save_id"])
+        clear_message(session["save_id"])
 
+    standing = get_rep(player["id"], player["city"])
     available_destinations = {}
     if not player["travel"]["active"]:
         available_destinations = get_available_destinations(player)
@@ -69,6 +97,8 @@ def render_page(page, **extra):
         SPECIALTIES=SPECIALTIES,
         ITEM_TEMPLATES=ITEM_TEMPLATES,
         total_stats=compute_total_stats(player),
+        standing=standing,
+        standing_tier=rep_tier(standing),
         trade_bonus=get_trade_bonus(player),
         available_destinations=available_destinations,
         last_form=session.get("last_form", {}).get(page, {}),
@@ -121,6 +151,8 @@ def market():
         "market",
         market=get_market,
         enemies=lambda player: CITY_ENEMIES,
+        UNITS_PER_REP=lambda player: UNITS_PER_REP,
+        MAX_TRADE_REP_PER_VISIT=lambda player: MAX_TRADE_REP_PER_VISIT,
         rest_cost=rest_cost,
         healer_cost=healer_cost,
         training_options=lambda player: [
@@ -131,6 +163,7 @@ def market():
 
 
 @app.route("/action", methods=["POST"])
+@in_transaction
 def action():
     player, _ = get_player()
 
@@ -150,7 +183,7 @@ def action():
         quantity=quantity,
         destination=request.form.get("destination"),
     )
-    write_save(app.config["DATABASE"], session["save_id"], player, message)
+    write_save(session["save_id"], player, message)
 
     # Save all submitted form values so the page can restore dropdowns on reload.
     # Excludes internal fields that are not user-facing choices.
@@ -166,9 +199,10 @@ def action():
 
 
 @app.route("/reset")
+@in_transaction
 def reset():
     if "save_id" in session:
-        delete_save(app.config["DATABASE"], session["save_id"])
+        delete_save(session["save_id"])
     session.clear()
     return redirect(url_for("character"))
 

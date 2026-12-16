@@ -7,6 +7,7 @@ from .combat import fight
 from .data import GOODS
 from .money import format_money
 from .utils import compute_total_stats
+from .world import earn_rep
 
 ESCORT_ENEMY_HEALTH = 0.5
 
@@ -83,7 +84,10 @@ def resolve_encounter(player, action):
     )
     log += fight_log
 
-    if not won:
+    if won:
+        for city_id in (travel["from"], travel["to"]):
+            log += earn_rep(player, city_id, 1)
+    else:
         gold_lost = player["gold"] // 5
         player["gold"] -= gold_lost
         log.append(f"You lose {format_money(gold_lost)}.")

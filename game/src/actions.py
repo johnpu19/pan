@@ -21,9 +21,12 @@ from .money import format_money
 from .player import normalize_player
 from .travel import continue_travel, start_travel
 from .utils import compute_total_stats, get_market
+from .world import earn_rep
 
 TRAINABLE_SKILLS = ["strength", "agility", "vitality", "intellect"]
 TRAINING_COST_STEP = 30
+UNITS_PER_REP = 10
+MAX_TRADE_REP_PER_VISIT = 3  # so nobody gets famous without traveling
 MIN_HEALTH_TO_FIGHT = 0.2
 CHARITY_HEALTH = 0.3
 
@@ -54,6 +57,20 @@ def healer_cost(player):
     return max(10, missing) if missing > 0 else 0
 
 
+def earn_trade_rep(player, quantity):
+    """+1 standing per 10 units in one trade, up to a limit per visit."""
+    earned = quantity // UNITS_PER_REP
+    left = max(0, MAX_TRADE_REP_PER_VISIT - player["visit_trade_rep"])
+    gain = min(earned, left)
+
+    if gain:
+        player["visit_trade_rep"] += gain
+        return earn_rep(player, player["city"], gain)
+    if earned:
+        return ["More trade will not raise your standing here until your next visit."]
+    return []
+
+
 def buy_goods(player, item_name, quantity):
     market = get_market(player)
     if item_name not in market:
@@ -72,10 +89,11 @@ def buy_goods(player, item_name, quantity):
     player["trade_xp"] += quantity
     add_goods(player, item_name, quantity)
 
-    return (
+    lines = [
         f"Bought {quantity} {item_name} for {format_money(total_price)} "
         f"({format_money(unit_price)} each)."
-    )
+    ]
+    return "\n".join(lines + earn_trade_rep(player, quantity))
 
 
 def sell_goods(player, item_name, quantity):
@@ -100,7 +118,7 @@ def sell_goods(player, item_name, quantity):
     if item_name in SPECIALTIES[player["city"]]["wants"]:
         lines += add_xp(player, quantity)
 
-    return "\n".join(lines)
+    return "\n".join(lines + earn_trade_rep(player, quantity))
 
 
 def city_fight(player, enemy_name):

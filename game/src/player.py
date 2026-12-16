@@ -5,7 +5,11 @@ from copy import deepcopy
 from .data import GOODS
 from .map import MAP
 from .stats import DEFAULT_BASE_STATS
+from .storage import load_save, write_save
 from .utils import compute_total_stats
+from .world import change_rep
+
+MAX_MIGRATED_REP = 39  # the top of Known
 
 
 DEFAULT_TRAVEL = {
@@ -21,13 +25,14 @@ DEFAULT_TRAVEL = {
 }
 
 DEFAULT_PLAYER = {
+    "id": None,  # the id of the save
     "name": "Traveler",
     "city": "baghdad",
     "gold": 100,  # in dirhams, see money.py
-    "reputation": 0,
     "level": 1,
     "xp": 0,
     "trade_xp": 0,
+    "visit_trade_rep": 0,  # standing earned by trading since arriving here
     "base_stats": DEFAULT_BASE_STATS,
     "trade_inventory": {good: 0 for good in GOODS},
     "owned_items": {},
@@ -44,8 +49,27 @@ DEFAULT_PLAYER = {
 }
 
 
-def create_new_player(name="Traveler"):
-    return normalize_player({"name": name})
+def create_new_player(player_id, name="Traveler"):
+    return normalize_player({"id": player_id, "name": name})
+
+
+def load_player(save_id):
+    """Returns (player, message), or None if there is no such save."""
+    save = load_save(save_id)
+    if save is None:
+        return None
+
+    data, message = save
+    player = normalize_player({**data, "id": save_id})
+
+    # Old saves had one reputation for the whole world. It becomes standing in
+    # the current city. Saving right away makes sure this happens only once.
+    if "reputation" in data:
+        old_reputation = min(data["reputation"] or 0, MAX_MIGRATED_REP)
+        change_rep(save_id, player["city"], old_reputation, name=player["name"])
+        write_save(save_id, player, message)
+
+    return player, message
 
 
 def normalize_player(data):

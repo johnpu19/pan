@@ -4,43 +4,90 @@ import json
 import os
 import secrets
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 
 
-def _connect(db_path):
-    connection = sqlite3.connect(db_path)
-    connection.execute(
-        "CREATE TABLE IF NOT EXISTS saves ("
-        "id TEXT PRIMARY KEY, player TEXT NOT NULL, message TEXT)"
-    )
-    return connection
+SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS saves ("
+    "id TEXT PRIMARY KEY, player TEXT NOT NULL, message TEXT)",
+    # Append-only: never update or delete events.
+    """CREATE TABLE IF NOT EXISTS events (
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts        INTEGER NOT NULL,
+        kind      TEXT NOT NULL,
+        player_id TEXT,
+        city_id   TEXT,
+        road_id   TEXT,
+        summary   TEXT NOT NULL,
+        data      TEXT
+    )""",
+    "CREATE INDEX IF NOT EXISTS events_city ON events(city_id, id DESC)",
+    "CREATE INDEX IF NOT EXISTS events_road ON events(road_id, id DESC)",
+    # half_points is 1 when half a point is saved up, see world.change_rep.
+    """CREATE TABLE IF NOT EXISTS reputation (
+        player_id   TEXT NOT NULL,
+        city_id     TEXT NOT NULL,
+        value       INTEGER NOT NULL DEFAULT 0,
+        half_points INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (player_id, city_id)
+    )""",
+)
+
+_connection = ContextVar("connection")
 
 
-def load_save(db_path, save_id):
+@contextmanager
+def transaction(db_path):
+    """Everything stored inside this block is saved together, or not at all."""
+    # isolation_level=None: BEGIN and COMMIT are written out below.
+    with closing(sqlite3.connect(db_path, isolation_level=None)) as connection:
+        for statement in SCHEMA:
+            connection.execute(statement)
+
+        # Taking the write lock first makes a double click wait its turn.
+        connection.execute("BEGIN IMMEDIATE")
+        token = _connection.set(connection)
+        try:
+            yield
+            connection.execute("COMMIT")
+        except BaseException:
+            connection.execute("ROLLBACK")
+            raise
+        finally:
+            _connection.reset(token)
+
+
+def execute(sql, parameters=()):
+    """Run a statement in the current transaction."""
+    return _connection.get().execute(sql, parameters)
+
+
+def load_save(save_id):
     """Returns (player dict, message), or None if there is no such save."""
-    with closing(_connect(db_path)) as connection:
-        row = connection.execute(
-            "SELECT player, message FROM saves WHERE id = ?", (save_id,)
-        ).fetchone()
+    row = execute(
+        "SELECT player, message FROM saves WHERE id = ?", (save_id,)
+    ).fetchone()
     return (json.loads(row[0]), row[1]) if row else None
 
 
-def write_save(db_path, save_id, player, message=None):
-    with closing(_connect(db_path)) as connection, connection:
-        connection.execute(
-            "INSERT OR REPLACE INTO saves (id, player, message) VALUES (?, ?, ?)",
-            (save_id, json.dumps(player), message),
-        )
+def write_save(save_id, player, message=None):
+    execute(
+        "INSERT INTO saves (id, player, message) VALUES (?, ?, ?) "
+        "ON CONFLICT (id) DO UPDATE "
+        "SET player = excluded.player, message = excluded.message",
+        (save_id, json.dumps(player), message),
+    )
 
 
-def clear_message(db_path, save_id):
-    with closing(_connect(db_path)) as connection, connection:
-        connection.execute("UPDATE saves SET message = NULL WHERE id = ?", (save_id,))
+def clear_message(save_id):
+    execute("UPDATE saves SET message = NULL WHERE id = ?", (save_id,))
 
 
-def delete_save(db_path, save_id):
-    with closing(_connect(db_path)) as connection, connection:
-        connection.execute("DELETE FROM saves WHERE id = ?", (save_id,))
+def delete_save(save_id):
+    """Removes the player and their standing. Their events stay as history."""
+    execute("DELETE FROM reputation WHERE player_id = ?", (save_id,))
+    execute("DELETE FROM saves WHERE id = ?", (save_id,))
 
 
 def load_secret_key(instance_path):

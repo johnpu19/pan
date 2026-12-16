@@ -71,6 +71,7 @@ def continue_travel(player):
     if travel["progress"] >= travel["distance"]:
         player["city"] = travel["to"]
         player["travel"] = dict(DEFAULT_TRAVEL)
+        player["visit_trade_rep"] = 0
         messages.append(f"You arrive in {MAP[player['city']]['name']}.")
         messages += add_xp(player, travel["distance"] * XP_PER_DAY)
     elif not event_message:

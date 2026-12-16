@@ -18,12 +18,10 @@ def _attack(hit_chance, dodge_chance, damage_min, damage_max, armor):
 
 def _collect_rewards(player, enemy, luck):
     gold = random.randint(enemy.gold_min, enemy.gold_max)
-    reputation = random.randint(enemy.rep_min, enemy.rep_max)
 
     player["gold"] += gold
-    player["reputation"] += reputation
 
-    log = [f"You earned {format_money(gold)} and {reputation} reputation."]
+    log = [f"You earned {format_money(gold)}."]
     log += add_xp(player, enemy.xp)
 
     if random.randint(1, 100) <= 25 + luck * 2:

@@ -142,7 +142,7 @@ Renders a <select> that restores the last submitted value from last_form.
                     Traveling → <strong>{{ MAP[player.travel.to].name }}</strong>
                     ({{ player.travel.progress }}/{{ player.travel.distance }})
                 {% elif player.city in MAP %}
-                    📍 <strong>{{ MAP[player.city].name }}</strong>
+                    📍 {{ MAP[player.city].name }}: <strong>{{ standing_tier }} ({{ standing }})</strong>
                 {% endif %}
             </span>
             <span>❤ <strong>{{ player.current_health }}/{{ total_stats.max_health }}</strong></span>
@@ -150,7 +150,6 @@ Renders a <select> that restores the last submitted value from last_form.
             <span>Level <strong>{{ player.level }}</strong>{% if player.level < MAX_LEVEL %} ({{ player.xp }}/{{ xp_needed }} XP){% endif %}</span>
             <span>🎒 <strong>{{ pack_total }}/{{ PACK_CAPACITY }}</strong></span>
             <span>🐪 <strong>{{ caravan_cargo_total }}/{{ caravan_capacity }}</strong></span>
-            <span>Rep: <strong>{{ player.reputation }}</strong></span>
         </div>
     </div>
 

@@ -10,8 +10,6 @@ class Enemy:
         dodge_chance=5,
         gold_min=15,
         gold_max=40,
-        rep_min=1,
-        rep_max=5,
         xp=10,
     ):
         self.name = name
@@ -24,8 +22,6 @@ class Enemy:
         self.dodge_chance = dodge_chance
         self.gold_min = gold_min
         self.gold_max = gold_max
-        self.rep_min = rep_min
-        self.rep_max = rep_max
         self.xp = xp
 
 
@@ -40,8 +36,6 @@ def generate_bandit():
         dodge_chance=8,
         gold_min=10,
         gold_max=25,
-        rep_min=1,
-        rep_max=3,
     )
 
 
@@ -57,8 +51,6 @@ def generate_mercenary():
         dodge_chance=5,
         gold_min=20,
         gold_max=40,
-        rep_min=2,
-        rep_max=4,
     )
 
 
@@ -73,8 +65,6 @@ def generate_rival_trader():
         dodge_chance=4,
         gold_min=25,
         gold_max=50,
-        rep_min=1,
-        rep_max=2,
     )
 
 
@@ -90,8 +80,6 @@ def generate_nomad_warrior():
         dodge_chance=7,
         gold_min=18,
         gold_max=35,
-        rep_min=2,
-        rep_max=4,
     )
 
 
@@ -107,8 +95,6 @@ def generate_ayyar():
         dodge_chance=15,
         gold_min=30,
         gold_max=60,
-        rep_min=3,
-        rep_max=6,
     )
 
 
@@ -124,8 +110,6 @@ def generate_ghul():
         dodge_chance=5,
         gold_min=15,
         gold_max=45,
-        rep_min=3,
-        rep_max=6,
     )
 
 

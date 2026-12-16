@@ -14,14 +14,15 @@ from .caravan import (
 from .combat import fight
 from .data import SPECIALTIES
 from .encounters import resolve_encounter
-from .enemies import CITY_ENEMIES
+from .enemies import CITY_ENEMIES, with_article
 from .inventory_service import drop_item, equip_item, sell_item, unequip_item
 from .levels import add_xp
+from .map import MAP
 from .money import format_money
 from .player import normalize_player
 from .travel import continue_travel, start_travel
 from .utils import compute_total_stats, get_market
-from .world import earn_rep
+from .world import earn_rep, event_place, record_event
 
 TRAINABLE_SKILLS = ["strength", "agility", "vitality", "intellect"]
 TRAINING_COST_STEP = 30
@@ -71,6 +72,23 @@ def earn_trade_rep(player, quantity):
     return []
 
 
+def record_trade(player, action, item_name, quantity, total_price):
+    city = player["city"]
+    verb = "bought" if action == "buy" else "sold"
+    record_event(
+        "trade",
+        f"{player['name']} {verb} {quantity} {item_name} in {MAP[city]['name']}.",
+        player_id=player["id"],
+        city_id=city,
+        data={
+            "action": action,
+            "good": item_name,
+            "quantity": quantity,
+            "total": total_price,
+        },
+    )
+
+
 def buy_goods(player, item_name, quantity):
     market = get_market(player)
     if item_name not in market:
@@ -88,6 +106,7 @@ def buy_goods(player, item_name, quantity):
     player["gold"] -= total_price
     player["trade_xp"] += quantity
     add_goods(player, item_name, quantity)
+    record_trade(player, "buy", item_name, quantity, total_price)
 
     lines = [
         f"Bought {quantity} {item_name} for {format_money(total_price)} "
@@ -110,6 +129,7 @@ def sell_goods(player, item_name, quantity):
     remove_goods(player, item_name, quantity)
     player["gold"] += total_price
     player["trade_xp"] += quantity * 2
+    record_trade(player, "sell", item_name, quantity, total_price)
 
     lines = [
         f"Sold {quantity} {item_name} for {format_money(total_price)} "
@@ -129,7 +149,18 @@ def city_fight(player, enemy_name):
     if enemy_name not in CITY_ENEMIES:
         enemy_name = random.choice(CITY_ENEMIES)
 
-    _, log = fight(player, enemy_name)
+    won, log = fight(player, enemy_name)
+    verb = "defeated" if won else "was beaten by"
+    place = f"in {MAP[player['city']]['name']}"
+    if player["travel"]["active"]:
+        place = f"on the {player['travel']['route_name']}"
+    record_event(
+        "fight",
+        f"{player['name']} {verb} {with_article(enemy_name)} {place}.",
+        player_id=player["id"],
+        **event_place(player),
+        data={"enemy": enemy_name, "won": won},
+    )
     return "\n".join(log)
 
 

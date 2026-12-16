@@ -22,6 +22,14 @@ def road_id(city_a, city_b):
     return "-".join(sorted((city_a, city_b)))
 
 
+def event_place(player):
+    """Where the player is now, as arguments for record_event."""
+    travel = player["travel"]
+    if travel["active"]:
+        return {"road_id": road_id(travel["from"], travel["to"])}
+    return {"city_id": player["city"]}
+
+
 def record_event(kind, summary, player_id=None, city_id=None, road_id=None, data=None):
     execute(
         "INSERT INTO events (ts, kind, player_id, city_id, road_id, summary, data) "

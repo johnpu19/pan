@@ -14,6 +14,7 @@
                     <th>Item</th>
                     <th>Buy Price</th>
                     <th>Sell Price</th>
+                    <th>Compared with other cities</th>
                     <th>You Have</th>
                     <th></th>
                 </tr>
@@ -23,6 +24,7 @@
                         <td>{{ item }}</td>
                         <td>{{ prices.buy | money }}</td>
                         <td>{{ prices.sell | money }}</td>
+                        <td>{{ trend(prices) }}</td>
                         <td>{{ player.trade_inventory.get(item, 0) + player.caravan.cargo.get(item, 0) }}</td>
                         <td>
                             {% if item in SPECIALTIES[player.city].makes %}Made here, cheap
@@ -32,7 +34,8 @@
                 {% endfor %}
             </table>
             <p>Prices include your {{ (trade_bonus * 100) | round(1) }}% trade bonus.
-                Buy where goods are made and sell where they are in demand.</p>
+                Buy where goods are made and sell where they are in demand.
+                ▲ high and ▼ low compare this city's prices with the average of all four.</p>
             <p>Every {{ UNITS_PER_REP }} units in one trade raise your standing here by 1, up to
                 {{ MAX_TRADE_REP_PER_VISIT }} per visit
                 ({{ player.visit_trade_rep }}/{{ MAX_TRADE_REP_PER_VISIT }} this visit).</p>

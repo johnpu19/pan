@@ -41,3 +41,17 @@ def _city_prices(specialty):
 
 
 CITIES = {city: _city_prices(spec) for city, spec in SPECIALTIES.items()}
+
+
+TREND_MARGIN = 0.10  # 10% away from the average counts as high or low
+
+
+def price_trend(city, good):
+    """'high', 'low' or 'average': this city's price against all four cities."""
+    average = sum(prices[good]["buy"] for prices in CITIES.values()) / len(CITIES)
+    price = CITIES[city][good]["buy"]
+    if price >= average * (1 + TREND_MARGIN):
+        return "high"
+    if price <= average * (1 - TREND_MARGIN):
+        return "low"
+    return "average"

@@ -138,7 +138,7 @@
         }
 
         .home .city-panel {
-            flex: 0 0 280px;
+            flex: 0 0 340px;
             margin-bottom: 0;
         }
 
@@ -149,7 +149,8 @@
 
         .city-panel th,
         .city-panel td {
-            padding: 3px 6px;
+            padding: 3px 5px;
+            white-space: nowrap;
         }
 
         .city-panel h4 {
@@ -212,12 +213,31 @@
             margin-right: 3px;
         }
 
+        /* ── Price arrows: the words carry the meaning, colour only helps ── */
+        .trend {
+            font-size: 11px;
+            white-space: nowrap;
+        }
+
+        .trend-high {
+            color: #2e6b2e;
+        }
+
+        .trend-low {
+            color: #8b1a1a;
+        }
+
+        .trend-average {
+            color: #7a6a4a;
+        }
+
         /* ── Page wrapper ── */
         .page {
             padding: 20px;
         }
     </style>
 {% macro offset_label(offset) %}{% if offset > 0 %} (+{{ offset }}){% elif offset < 0 %} ({{ offset }}){% endif %}{% endmacro %}
+{% macro trend(prices) %}<span class="trend trend-{{ prices.trend }}">{% if prices.trend == "high" %}▲ high{% elif prices.trend == "low" %}▼ low{% else %}– average{% endif %}</span>{% endmacro %}
 {% macro select(name, options, default="") %}
 {#
 Renders a <select> that restores the last submitted value from last_form.

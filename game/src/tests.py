@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from .actions import handle_action
 from .combat import fight
-from .data import CITIES, SPECIALTIES
+from .data import CITIES, SPECIALTIES, price_trend
 from .items import create_item_instance
 from .levels import add_xp
 from .map import MAP
@@ -96,6 +96,25 @@ class EconomyTests(GameTest):
                 sell = get_market(player)
                 self.assertTrue(any(sell[g]["sell"] > buy[g]["buy"] for g in buy),
                                 f"{city} to {destination}")
+
+    def test_price_trends(self):
+        # Silk buys for 30, 18, 45 and 45: the average is 34.5.
+        self.assertEqual(price_trend("aleppo", "Silk"), "low")
+        self.assertEqual(price_trend("baghdad", "Silk"), "low")
+        self.assertEqual(price_trend("mosul", "Silk"), "high")
+        # Spices: 7, 18, 12, 12, average 12.25.
+        self.assertEqual(price_trend("aleppo", "Spices"), "average")
+        for city in CITIES:
+            for good in SPECIALTIES[city]["makes"]:
+                self.assertEqual(price_trend(city, good), "low")
+            for good in SPECIALTIES[city]["wants"]:
+                self.assertEqual(price_trend(city, good), "high")
+
+    def test_trend_ignores_the_trade_bonus(self):
+        player = new_player()
+        before = get_market(player)["Silk"]["trend"]
+        change_rep("a", "baghdad", 100)
+        self.assertEqual(get_market(player)["Silk"]["trend"], before)
 
     def test_specialties_cover_all_cities(self):
         self.assertEqual(set(SPECIALTIES), set(MAP))
@@ -484,6 +503,13 @@ class PageTests(unittest.TestCase):
         self.assertIn("0 of 2 camels", html)
         self.assertNotIn('aria-label="Camels', html)
         self.assertIn("<span>Empty</span>", html)
+
+    def test_price_arrows_on_both_pages(self):
+        for path in ("/", "/market"):
+            html = self.page(path)
+            self.assertIn('<span class="trend trend-low">▼ low</span>', html)
+            self.assertIn('<span class="trend trend-high">▲ high</span>', html)
+            self.assertEqual(html.count('class="trend trend-'), 5)
 
     def test_reset_lands_on_the_map(self):
         self.assertEqual(self.client.get("/reset").headers["Location"], "/world")

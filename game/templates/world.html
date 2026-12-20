@@ -227,12 +227,13 @@
 
         <h4>Souq</h4>
         <table>
-            <tr><th>Good</th><th>Buy</th><th>Sell</th><th>Have</th></tr>
+            <tr><th>Good</th><th>Buy</th><th>Sell</th><th>Price</th><th>Have</th></tr>
             {% for item, prices in market.items() %}
                 <tr>
                     <td>{{ item }}</td>
                     <td>{{ prices.buy | money }}</td>
                     <td>{{ prices.sell | money }}</td>
+                    <td>{{ trend(prices) }}</td>
                     <td>{{ player.trade_inventory.get(item, 0) + player.caravan.cargo.get(item, 0) }}</td>
                 </tr>
             {% endfor %}

@@ -1,4 +1,4 @@
-from .data import CITIES
+from .data import CITIES, price_trend
 from .items import get_template
 from .stats import merge_stats, derive_stats_from_base
 from .world import get_rep
@@ -59,6 +59,10 @@ def get_market(player):
         buy = max(2, round(base["buy"] * (1 - bonus)))
         sell = max(1, round(base["sell"] * (1 + bonus)))
         # SELL_FACTOR keeps these apart; the min() only guards against rounding.
-        market[good] = {"buy": buy, "sell": min(sell, buy - 1)}
+        market[good] = {
+            "buy": buy,
+            "sell": min(sell, buy - 1),
+            "trend": price_trend(player["city"], good),
+        }
 
     return market

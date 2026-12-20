@@ -139,6 +139,7 @@ def render_page(page, **extra):
         PACK_CAPACITY=PACK_CAPACITY,
         caravan_capacity=caravan_capacity(player),
         caravan_cargo_total=caravan_cargo_total(player),
+        max_camels=max_camels(player),
         **{name: make(player) for name, make in extra.items()},
     )
 
@@ -170,7 +171,6 @@ def caravan():
         CAMEL_BUY_PRICE=lambda player: CAMEL_BUY_PRICE,
         CAMEL_SELL_PRICE=lambda player: CAMEL_SELL_PRICE,
         CAMEL_CAPACITY=lambda player: CAMEL_CAPACITY,
-        max_camels=max_camels,
         caravan_free_space=caravan_free_space,
         pack_free_space=pack_free_space,
     )

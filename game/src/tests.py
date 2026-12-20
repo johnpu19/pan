@@ -461,6 +461,30 @@ class PageTests(unittest.TestCase):
         self.assertIn("3d · danger 3 (+1)", html)
         self.assertIn("<title>Danger 3</title>", html)
 
+    def test_caravan_display(self):
+        def load_up(player):
+            player.update(level=2)
+            player["caravan"] = {"camels": 1, "cargo": {"Silk": 4, "Dates": 1}}
+            player["trade_inventory"]["Spices"] = 10
+
+        self.change(load_up)
+        for path in ("/", "/caravan"):
+            html = self.page(path)
+            self.assertEqual(html.count('class="camel owned"'), 1)
+            self.assertEqual(html.count('class="camel spare"'), 3)
+            self.assertIn("Camels: <strong>5 / 10</strong>", html)
+            self.assertIn("Pack: <strong>10 / 10</strong>", html)
+            for piece in ("Silk 4", "Dates 1", "Spices 10"):
+                self.assertIn(f'title="{piece}"', html)
+                self.assertIn(f"</i>{piece}</span>", html)
+            self.assertIn("width: 40.0%", html)
+
+    def test_caravan_display_without_camels(self):
+        html = self.page("/caravan")
+        self.assertIn("0 of 2 camels", html)
+        self.assertNotIn('aria-label="Camels', html)
+        self.assertIn("<span>Empty</span>", html)
+
     def test_reset_lands_on_the_map(self):
         self.assertEqual(self.client.get("/reset").headers["Location"], "/world")
 

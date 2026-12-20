@@ -41,7 +41,7 @@ from src.storage import (
 )
 from src.travel import escort_cost, get_available_destinations
 from src.utils import compute_total_stats, get_market, get_trade_bonus
-from src.world import get_rep, recent_events, rep_tier
+from src.world import get_rep, recent_events, recent_road_events, rep_tier, road_id
 
 PAGES = ("character", "world", "market", "caravan")
 
@@ -77,6 +77,34 @@ def get_player():
     return save
 
 
+def city_strip(player, standing, available_destinations):
+    """The one line under the tabs: where you are and what is going on."""
+    travel = player["travel"]
+
+    if travel["active"]:
+        latest = recent_road_events(road_id(travel["from"], travel["to"]), limit=1)
+        return {
+            "place": travel["route_name"],
+            "detail": (
+                f"to {MAP[travel['to']]['name']}, day {travel['progress']} "
+                f"of {travel['distance']}, danger {travel['danger']}"
+            ),
+            "gossip": latest[0]["summary"] if latest else "The road is quiet.",
+            "roads": [],
+        }
+
+    latest = recent_events(player["city"], limit=1)
+    return {
+        "place": MAP[player["city"]]["name"],
+        "detail": f"{rep_tier(standing)} ({standing})",
+        "gossip": latest[0]["summary"] if latest else "Nothing worth telling yet.",
+        "roads": [
+            (MAP[city_id]["name"], route["danger"])
+            for city_id, route in available_destinations.items()
+        ],
+    }
+
+
 @in_transaction
 def render_page(page, **extra):
     player, message = get_player()
@@ -98,6 +126,7 @@ def render_page(page, **extra):
         ITEM_TEMPLATES=ITEM_TEMPLATES,
         total_stats=compute_total_stats(player),
         standing=standing,
+        strip=city_strip(player, standing, available_destinations),
         standing_tier=rep_tier(standing),
         trade_bonus=get_trade_bonus(player),
         available_destinations=available_destinations,
@@ -113,22 +142,22 @@ def render_page(page, **extra):
     )
 
 
-@app.route("/")
-def index():
-    return redirect(url_for("character"))
-
-
 @app.route("/character")
 def character():
     return render_page("character")
 
 
+@app.route("/")
 @app.route("/world")
 def world():
+    """The home screen: the map, with the current city's main actions beside it."""
     return render_page(
         "world",
         can_hire_escort=lambda player: player["level"] >= ESCORT_LEVEL,
         escort_cost=lambda player: escort_cost,
+        market=get_market,
+        rest_cost=rest_cost,
+        healer_cost=healer_cost,
     )
 
 
@@ -170,7 +199,7 @@ def action():
 
     return_to = request.form.get("return_to")
     if return_to not in PAGES:
-        return_to = "character"
+        return_to = "world"
 
     try:
         quantity = max(1, int(request.form.get("quantity", 1)))
@@ -205,7 +234,7 @@ def reset():
     if "save_id" in session:
         delete_save(session["save_id"])
     session.clear()
-    return redirect(url_for("character"))
+    return redirect(url_for("world"))
 
 
 if __name__ == "__main__":

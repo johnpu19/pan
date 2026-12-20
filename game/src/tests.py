@@ -285,6 +285,99 @@ class LevelTests(GameTest):
         self.assertTrue(player["travel"]["escort"])
 
 
+class PageTests(unittest.TestCase):
+    """The pages themselves, through Flask's test client."""
+
+    def setUp(self):
+        import app as web
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.web = web
+        self.database = os.path.join(folder.name, "game.db")
+        patcher = patch.dict(web.app.config, DATABASE=self.database)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = web.app.test_client()
+        self.client.get("/")
+        with self.client.session_transaction() as session:
+            self.save_id = session["save_id"]
+
+    def change(self, update):
+        """Edit the saved player, or the world, directly in the database."""
+        with transaction(self.database):
+            player, _ = load_player(self.save_id)
+            update(player)
+            write_save(self.save_id, player)
+
+    def page(self, path="/"):
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        return response.get_data(as_text=True)
+
+    def test_home_is_the_map_with_the_city_panel(self):
+        html = self.page("/")
+        self.assertIn('id="game-map"', html)
+        self.assertIn('class="panel city-panel"', html)
+        for action in ("Buy", "Sell", "Rest", "Visit Healer"):
+            self.assertIn(f'value="{action}"', html)
+        self.assertEqual(self.page("/world"), html)
+
+    def test_city_panel_actions_return_home(self):
+        response = self.client.post(
+            "/action",
+            data={"action": "Buy", "item_name": "Dates", "quantity": "2",
+                  "return_to": "world"},
+        )
+        self.assertEqual(response.headers["Location"], "/world")
+        self.assertIn("Bought 2 Dates", self.page("/"))
+
+    def test_strip_in_a_city(self):
+        def setup(player):
+            change_rep(self.save_id, "baghdad", 20)
+            record_event("trade", "Jan sold 3 Dates in Baghdad.", city_id="baghdad")
+            record_event("trade", "Someone in Mosul.", city_id="mosul")
+
+        self.change(setup)
+        for path in ("/", "/character", "/market", "/caravan"):
+            strip = self.strip(self.page(path))
+            for text in ("Baghdad", "Known (20)", "Jan sold 3 Dates in Baghdad.",
+                         "Damascus danger 3", "Mosul danger 2"):
+                self.assertIn(text, strip)
+            self.assertNotIn("Someone in Mosul", strip)
+
+    def test_strip_on_a_quiet_road_and_a_busy_one(self):
+        def leave(player):
+            player["travel"].update(
+                {"active": True, "from": "baghdad", "to": "mosul", "progress": 1,
+                 "distance": 3, "danger": 2, "route_name": "Tigris road"}
+            )
+
+        self.change(leave)
+        strip = self.strip(self.page("/"))
+        for text in ("Tigris road", "to Mosul, day 1 of 3, danger 2", "The road is quiet."):
+            self.assertIn(text, strip)
+        self.assertIn('value="Continue Travel"', self.page("/"))
+
+        self.change(lambda player: record_event(
+            "fight", "Jan drove off an Ayyar on the Tigris road.", road_id="baghdad-mosul"))
+        self.assertIn("Jan drove off an Ayyar", self.strip(self.page("/")))
+
+    def test_locked_roads_are_not_listed(self):
+        self.change(lambda player: player.update(city="damascus"))
+        self.assertNotIn("Mosul danger", self.strip(self.page("/")))
+        self.change(lambda player: player.update(level=3))
+        self.assertIn("Mosul danger 4", self.strip(self.page("/")))
+
+    def test_reset_lands_on_the_map(self):
+        self.assertEqual(self.client.get("/reset").headers["Location"], "/world")
+
+    @staticmethod
+    def strip(html):
+        start = html.index('<div class="strip">')
+        return html[start:html.index("</div>", start)]
+
+
 class SaveTests(GameTest):
     def test_old_save_is_upgraded(self):
         player = normalize_player({"city": "Damascus", "strength": 9, "gold": 5, "health": 40})

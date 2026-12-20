@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block content %}
 
-<div class="panel">
+<div class="home">
+<div class="panel map-panel">
     <h2>Map & Travel</h2>
 
     <!--
@@ -163,12 +164,6 @@
             <p>Progress: {{ player.travel.progress }} / {{ player.travel.distance }}</p>
             <p>Danger: {{ player.travel.danger }}</p>
             {% if player.travel.escort %}<p>An escort rides with you.</p>{% endif %}
-            {% if not player.travel.encounter %}
-            <form method="post" action="{{ url_for('action') }}">
-                <input type="hidden" name="return_to" value="world">
-                <button type="submit" name="action" value="Continue Travel">Continue Travel</button>
-            </form>
-            {% endif %}
         {% else %}
             <p>Current city: <strong>{{ MAP[player.city].name }}</strong></p>
             <p>{{ MAP[player.city].description }}</p>
@@ -204,6 +199,53 @@
             {% endif %}
         {% endif %}
     </div>
+</div>
+
+<aside class="panel city-panel">
+    {% if player.travel.active %}
+        <h3>On the road</h3>
+        <p>{{ player.travel.route_name }} to {{ MAP[player.travel.to].name }},
+            day {{ player.travel.progress }} of {{ player.travel.distance }}.</p>
+        {% if player.travel.encounter %}
+            <p><em>Someone blocks the road. Choose at the top of the page.</em></p>
+        {% else %}
+            <form method="post" action="{{ url_for('action') }}">
+                <input type="hidden" name="return_to" value="world">
+                <button type="submit" name="action" value="Continue Travel">Continue Travel</button>
+            </form>
+        {% endif %}
+    {% else %}
+        <h3>{{ MAP[player.city].name }}</h3>
+
+        <h4>Souq</h4>
+        <table>
+            <tr><th>Good</th><th>Buy</th><th>Sell</th><th>Have</th></tr>
+            {% for item, prices in market.items() %}
+                <tr>
+                    <td>{{ item }}</td>
+                    <td>{{ prices.buy | money }}</td>
+                    <td>{{ prices.sell | money }}</td>
+                    <td>{{ player.trade_inventory.get(item, 0) + player.caravan.cargo.get(item, 0) }}</td>
+                </tr>
+            {% endfor %}
+        </table>
+        <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
+            <input type="hidden" name="return_to" value="world">
+            {{ select("item_name", market.keys() | list) }}
+            <input type="number" name="quantity" value="1" min="1" style="width:50px">
+            <button type="submit" name="action" value="Buy">Buy</button>
+            <button type="submit" name="action" value="Sell">Sell</button>
+        </form>
+        <p><a href="{{ url_for('market') }}">Full souq, training and fights →</a></p>
+
+        <h4>Rest and healing</h4>
+        <form method="post" action="{{ url_for('action') }}">
+            <input type="hidden" name="return_to" value="world">
+            <button type="submit" name="action" value="Rest">Caravanserai ({{ rest_cost | money }}, half health)</button>
+            <button type="submit" name="action" value="Visit Healer">Hakim ({{ healer_cost | money }}, full health)</button>
+        </form>
+    {% endif %}
+</aside>
 </div>
 
 {% endblock %}

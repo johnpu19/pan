@@ -107,6 +107,65 @@
             font-weight: bold;
         }
 
+        /* ── City strip ── */
+        .strip {
+            background-color: #efe3b8;
+            border-bottom: 1px solid #c9b88c;
+            padding: 6px 20px;
+            font-size: 13px;
+            color: #3e2f1c;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .strip .gossip {
+            font-style: italic;
+        }
+
+        /* ── Home: map with the city panel beside it ── */
+        .home {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px;
+            align-items: flex-start;
+        }
+
+        .home .map-panel {
+            flex: 1 1 480px;
+            min-width: 0;
+            margin-bottom: 0;
+        }
+
+        .home .city-panel {
+            flex: 0 0 280px;
+            margin-bottom: 0;
+        }
+
+        .city-panel table {
+            width: 100%;
+            font-size: 13px;
+        }
+
+        .city-panel th,
+        .city-panel td {
+            padding: 3px 6px;
+        }
+
+        .city-panel h4 {
+            margin: 16px 0 4px;
+            color: #3e2f1c;
+        }
+
+        .city-panel button {
+            width: 100%;
+            margin-top: 4px;
+        }
+
+        .city-panel .inline-buttons button {
+            width: auto;
+        }
+
         /* ── Page wrapper ── */
         .page {
             padding: 20px;
@@ -137,14 +196,6 @@ Renders a <select> that restores the last submitted value from last_form.
     <div class="topbar">
         <span class="topbar-name">{{ player.name }}</span>
         <div class="topbar-stats">
-            <span>
-                {% if player.travel.active %}
-                    Traveling → <strong>{{ MAP[player.travel.to].name }}</strong>
-                    ({{ player.travel.progress }}/{{ player.travel.distance }})
-                {% elif player.city in MAP %}
-                    📍 {{ MAP[player.city].name }}: <strong>{{ standing_tier }} ({{ standing }})</strong>
-                {% endif %}
-            </span>
             <span>❤ <strong>{{ player.current_health }}/{{ total_stats.max_health }}</strong></span>
             <span>💰 <strong>{{ player.gold | money }}</strong></span>
             <span>Level <strong>{{ player.level }}</strong>{% if player.level < MAX_LEVEL %} ({{ player.xp }}/{{ xp_needed }} XP){% endif %}</span>
@@ -154,10 +205,19 @@ Renders a <select> that restores the last submitted value from last_form.
     </div>
 
     <div class="nav">
+        <a href="{{ url_for('world') }}"     class="{% if active_page == 'world'     %}active{% endif %}">Map</a>
         <a href="{{ url_for('character') }}" class="{% if active_page == 'character' %}active{% endif %}">Character</a>
-        <a href="{{ url_for('world') }}"     class="{% if active_page == 'world'     %}active{% endif %}">World & Travel</a>
         <a href="{{ url_for('market') }}"    class="{% if active_page == 'market'    %}active{% endif %}">Souq & City</a>
         <a href="{{ url_for('caravan') }}"   class="{% if active_page == 'caravan'   %}active{% endif %}">Caravan</a>
+    </div>
+
+    <div class="strip">
+        📍 <strong>{{ strip.place }}</strong> · {{ strip.detail }}
+        · <span class="gossip">“{{ strip.gossip }}”</span>
+        {% if strip.roads %}
+            · Roads:
+            {% for name, danger in strip.roads %}{{ name }} danger {{ danger }}{% if not loop.last %}, {% endif %}{% endfor %}
+        {% endif %}
     </div>
 
     <div class="page">

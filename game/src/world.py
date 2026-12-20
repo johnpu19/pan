@@ -48,10 +48,20 @@ def record_event(kind, summary, player_id=None, city_id=None, road_id=None, data
 
 def recent_events(city_id, limit=10):
     """Events in this city by any player, newest first."""
+    return _newest_events("city_id", city_id, limit)
+
+
+def recent_road_events(road, limit=10):
+    """Events on this road (a road_id) by any player, newest first."""
+    return _newest_events("road_id", road, limit)
+
+
+def _newest_events(column, value, limit):
+    assert column in ("city_id", "road_id")
     rows = execute(
         "SELECT ts, kind, player_id, summary, data FROM events "
-        "WHERE city_id = ? ORDER BY id DESC LIMIT ?",
-        (city_id, limit),
+        f"WHERE {column} = ? ORDER BY id DESC LIMIT ?",
+        (value, limit),
     ).fetchall()
     return [
         {

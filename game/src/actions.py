@@ -34,6 +34,7 @@ CHARITY_HEALTH = 0.3
 CITY_ONLY_ACTIONS = {
     "Buy": "trade",
     "Sell": "trade",
+    "SellAll": "trade",
     "Rest": "rest at a caravanserai",
     "Visit Healer": "visit a hakim",
     "Train": "train",
@@ -141,6 +142,16 @@ def sell_goods(player, item_name, quantity):
     return "\n".join(lines + earn_trade_rep(player, quantity))
 
 
+def sell_all_goods(player):
+    """Sell every good in the pack and on the camels, one trade per good."""
+    lines = []
+    for item_name in get_market(player):
+        quantity = goods_owned(player, item_name)
+        if quantity:
+            lines.append(sell_goods(player, item_name, quantity))
+    return "\n".join(lines) if lines else "You have no goods to sell."
+
+
 def city_fight(player, enemy_name):
     max_health = compute_total_stats(player)["max_health"]
     if player["current_health"] < max_health * MIN_HEALTH_TO_FIGHT:
@@ -237,6 +248,8 @@ def _perform(action, player, item_name, quantity, destination):
         return buy_goods(player, item_name, quantity)
     if action == "Sell":
         return sell_goods(player, item_name, quantity)
+    if action == "SellAll":
+        return sell_all_goods(player)
 
     if action == "Travel":
         return start_travel(player, destination)

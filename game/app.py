@@ -172,6 +172,7 @@ def world():
         rest_cost=rest_cost,
         healer_cost=healer_cost,
         road_dangers=lambda player: all_road_dangers(),
+        enemies=lambda player: CITY_ENEMIES,
     )
 
 

@@ -224,6 +224,30 @@ class EconomyTests(GameTest):
         _, player = handle_action("Buy", player, "Dates", 10)
         self.assertEqual(get_rep("a", "baghdad"), 4)
 
+    def test_sell_all_empties_pack_and_camels(self):
+        player = new_player()
+        player["caravan"] = {"camels": 1, "cargo": {"Silk": 6, "Dates": 2}}
+        player["trade_inventory"].update(Dates=3, Spices=1)
+        message, player = handle_action("SellAll", player)
+        self.assertEqual(sum(player["trade_inventory"].values()), 0)
+        self.assertEqual(player["caravan"]["cargo"], {})
+        self.assertEqual(player["gold"], 100 + 1 * 4 + 6 * 15 + 5 * 2)
+        self.assertEqual(len(message.split("\n")), 3)
+        self.assertEqual(
+            [e["summary"] for e in recent_events("baghdad")],
+            ["Jan sold 5 Dates in Baghdad.", "Jan sold 6 Silk in Baghdad.",
+             "Jan sold 1 Spices in Baghdad."],
+        )
+
+    def test_sell_all_with_nothing_or_on_the_road(self):
+        self.assertEqual(handle_action("SellAll", new_player())[0], "You have no goods to sell.")
+        player = on_the_road(new_player())
+        player["travel"]["encounter"] = None
+        player["trade_inventory"]["Silk"] = 2
+        message, player = handle_action("SellAll", player)
+        self.assertEqual(player["trade_inventory"]["Silk"], 2)
+        self.assertIn("while traveling", message)
+
     def test_training_and_rest_cost_money(self):
         player = new_player()
         player["current_health"] = 10
@@ -607,6 +631,24 @@ class PageTests(unittest.TestCase):
         self.assertIn("An Ayyar picks a fight with you.", message)
         self.assertIn("<summary>Full fight</summary>", message)
         self.assertNotIn("<details>", self.page("/"))  # shown once
+
+    def test_common_city_actions_are_on_the_map(self):
+        html = self.page("/")
+        panel = html[html.index('class="panel city-panel"'):]
+        for action in ("Buy", "Sell", "SellAll", "Rest", "Visit Healer", "Fight"):
+            self.assertIn(f'value="{action}"', panel)
+        self.assertIn('<option value="Mercenary"', panel)
+        self.assertNotIn('<option value="Ghul"', panel)
+
+    def test_fight_from_the_map_returns_to_the_map(self):
+        response = self.client.post("/action", data={
+            "action": "Fight", "item_name": "Rival Trader", "return_to": "world"})
+        self.assertEqual(response.headers["Location"], "/world")
+        self.assertIn("A Rival Trader picks a fight with you.", self.page("/"))
+
+    def test_pages_remember_the_scroll_position(self):
+        for path in ("/", "/market", "/caravan", "/character"):
+            self.assertIn('sessionStorage.setItem("scroll"', self.page(path))
 
     def test_reset_lands_on_the_map(self):
         self.assertEqual(self.client.get("/reset").headers["Location"], "/world")

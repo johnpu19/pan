@@ -245,7 +245,21 @@
             <button type="submit" name="action" value="Buy">Buy</button>
             <button type="submit" name="action" value="Sell">Sell</button>
         </form>
-        <p><a href="{{ url_for('market') }}">Full souq, training and fights →</a></p>
+        <form method="post" action="{{ url_for('action') }}">
+            <input type="hidden" name="return_to" value="world">
+            <button type="submit" name="action" value="SellAll">Sell all goods</button>
+        </form>
+        <p><a href="{{ url_for('market') }}">Full souq and training →</a></p>
+
+        {% if not player.travel.encounter %}
+            <h4>Fight</h4>
+            <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
+                <input type="hidden" name="return_to" value="world">
+                <input type="hidden" name="action" value="Fight">
+                {{ select("item_name", [("", "Random enemy")] + enemies) }}
+                <button type="submit">Fight!</button>
+            </form>
+        {% endif %}
 
         <h4>Rest and healing</h4>
         <form method="post" action="{{ url_for('action') }}">

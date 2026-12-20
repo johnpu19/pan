@@ -341,5 +341,23 @@ Renders a <select> that restores the last submitted value from last_form.
 
     </div>
 
+    <script>
+        // After an action the page reloads; come back to where you were.
+        (function () {
+            var page = {{ active_page | tojson }};
+            var saved = JSON.parse(sessionStorage.getItem("scroll") || "null");
+            sessionStorage.removeItem("scroll");
+            if (saved && saved.page === page) {
+                window.scrollTo(0, saved.y);
+            }
+            document.addEventListener("submit", function (event) {
+                var target = event.target.querySelector("[name=return_to]");
+                sessionStorage.setItem("scroll", JSON.stringify({
+                    page: target ? target.value : page,
+                    y: window.scrollY
+                }));
+            });
+        })();
+    </script>
 </body>
 </html>

@@ -32,6 +32,7 @@ from src.levels import ESCORT_LEVEL, MAX_LEVEL, max_camels, xp_needed
 from src.map import MAP
 from src.money import format_money
 from src.player import create_new_player, load_player
+from src.roads import all_road_dangers
 from src.storage import (
     clear_message,
     delete_save,
@@ -99,7 +100,7 @@ def city_strip(player, standing, available_destinations):
         "detail": f"{rep_tier(standing)} ({standing})",
         "gossip": latest[0]["summary"] if latest else "Nothing worth telling yet.",
         "roads": [
-            (MAP[city_id]["name"], route["danger"])
+            (MAP[city_id]["name"], route["danger"], route["danger_offset"])
             for city_id, route in available_destinations.items()
         ],
     }
@@ -158,6 +159,7 @@ def world():
         market=get_market,
         rest_cost=rest_cost,
         healer_cost=healer_cost,
+        road_dangers=lambda player: all_road_dangers(),
     )
 
 

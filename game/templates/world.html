@@ -20,6 +20,9 @@
     "mosul": (420, 75)
     } %}
     
+    {# Sand for quiet roads, red for deadly ones. Labels give the number too. #}
+    {% set danger_colours = {1: "#b89f5d", 2: "#c9a24a", 3: "#c97a2a", 4: "#b04a24", 5: "#8b1a1a"} %}
+
     {% if player.travel.active %}
     {% set from_xy = city_coords[player.travel.from] %}
     {% set to_xy = city_coords[player.travel.to] %}
@@ -53,8 +56,11 @@
         <line x1="{{ ax }}" y1="{{ ay }}" x2="{{ bx }}" y2="{{ by }}" stroke="#8b6914" stroke-width="3"
             stroke-dasharray="6,4" />
         {% else %}
-        <line x1="{{ ax }}" y1="{{ ay }}" x2="{{ bx }}" y2="{{ by }}" stroke="#b89f5d" stroke-width="2"
-            stroke-dasharray="5,5" opacity="0.7" />
+        {% set road_danger = road_dangers[pair][0] %}
+        <line x1="{{ ax }}" y1="{{ ay }}" x2="{{ bx }}" y2="{{ by }}" stroke="{{ danger_colours[road_danger] }}"
+            stroke-width="{{ 1 + road_danger * 0.5 }}" stroke-dasharray="5,5" opacity="0.8">
+            <title>Danger {{ road_danger }}</title>
+        </line>
         {% endif %}
         {% set _ = drawn.append(pair) %}
         {% endif %}
@@ -114,7 +120,7 @@
             {% set route = available_destinations[city_id] %}
             {% set info_y = cy + 44 if cy < 160 else cy - 36 %} <text x="{{ cx }}" y="{{ info_y }}" text-anchor="middle"
                 font-size="9" font-family="Georgia,serif" fill="#7a5c20" style="pointer-events:none; user-select:none">
-                {{ route.distance }}d · danger {{ route.danger }}
+                {{ route.distance }}d · danger {{ route.danger }}{{ offset_label(route.danger_offset) }}
                 </text>
                 {% endif %}
                 {% endfor %}
@@ -187,7 +193,7 @@
                             Travel to {{ MAP[dest_id].name }}
                             — {{ route.route_name }}
                             — Distance {{ route.distance }}
-                            — Danger {{ route.danger }}
+                            — Danger {{ route.danger }}{{ offset_label(route.danger_offset) }}
                         </button>
                         {% if can_hire_escort %}
                             <button type="submit" name="action" value="Travel With Escort">

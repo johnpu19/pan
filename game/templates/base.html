@@ -171,6 +171,7 @@
             padding: 20px;
         }
     </style>
+{% macro offset_label(offset) %}{% if offset > 0 %} (+{{ offset }}){% elif offset < 0 %} ({{ offset }}){% endif %}{% endmacro %}
 {% macro select(name, options, default="") %}
 {#
 Renders a <select> that restores the last submitted value from last_form.
@@ -216,7 +217,7 @@ Renders a <select> that restores the last submitted value from last_form.
         · <span class="gossip">“{{ strip.gossip }}”</span>
         {% if strip.roads %}
             · Roads:
-            {% for name, danger in strip.roads %}{{ name }} danger {{ danger }}{% if not loop.last %}, {% endif %}{% endfor %}
+            {% for name, danger, offset in strip.roads %}{{ name }} danger {{ danger }}{{ offset_label(offset) }}{% if not loop.last %}, {% endif %}{% endfor %}
         {% endif %}
     </div>
 

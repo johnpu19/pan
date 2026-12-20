@@ -3,6 +3,7 @@ from .levels import ESCORT_LEVEL, add_xp
 from .map import MAP
 from .money import format_money
 from .player import DEFAULT_TRAVEL
+from .roads import effective_danger
 from .travel_events import roll_travel_event
 from .world import record_event
 
@@ -11,11 +12,14 @@ XP_PER_DAY = 3
 
 
 def get_available_destinations(player):
-    return {
-        city_id: route
-        for city_id, route in MAP[player["city"]]["connections"].items()
-        if player["level"] >= route.get("min_level", 1)
-    }
+    """Roads open to this player, with today's danger on each."""
+    destinations = {}
+    for city_id, route in MAP[player["city"]]["connections"].items():
+        if player["level"] < route.get("min_level", 1):
+            continue
+        danger, offset = effective_danger(player["city"], city_id)
+        destinations[city_id] = {**route, "danger": danger, "danger_offset": offset}
+    return destinations
 
 
 def escort_cost(route):

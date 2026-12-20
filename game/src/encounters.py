@@ -7,6 +7,7 @@ from .combat import fight
 from .data import GOODS
 from .enemies import with_article
 from .money import format_money
+from .roads import road_fight_result
 from .utils import compute_total_stats
 from .world import earn_rep, event_place, record_event
 
@@ -105,6 +106,7 @@ def resolve_encounter(player, action):
 
     if won:
         _record(player, "fight", f"drove off {with_article(enemy)}", enemy, won=True)
+        log += road_fight_result(player, with_article(enemy), won=True)
         for city_id in (travel["from"], travel["to"]):
             log += earn_rep(player, city_id, 1)
     else:
@@ -114,6 +116,7 @@ def resolve_encounter(player, action):
         lost = lose_cargo(player, 0.5)
         _record(player, "fight", f"was robbed by {with_article(enemy)}", enemy,
                 won=False, gold_lost=gold_lost, cargo_lost=lost)
+        log += road_fight_result(player, with_article(enemy), won=False)
         if lost:
             log.append(f"Cargo lost from your camels: {lost}.")
 

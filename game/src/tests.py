@@ -15,6 +15,12 @@ from .money import format_money
 from .player import create_new_player, load_player, normalize_player
 from .storage import execute, load_save, transaction, write_save
 from .utils import compute_total_stats, get_market, get_trade_bonus
+from .roads import (
+    MAX_OFFSET,
+    change_danger_offset,
+    effective_danger,
+    get_danger_offset,
+)
 from .world import change_rep, get_rep, recent_events, record_event, rep_tier, road_id
 
 
@@ -267,6 +273,84 @@ class EventTests(GameTest):
         ])
 
 
+class RoadMemoryTests(GameTest):
+    DAY = 24 * 60 * 60
+
+    def setUp(self):
+        super().setUp()
+        self.now = 1_000_000
+        clock = patch("src.roads.time.time", side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def fight_on_tigris(self, won, times=1):
+        for _ in range(times):
+            with patch("src.encounters.fight", return_value=(won, [])):
+                handle_action("RoadFight", on_the_road(new_player()))
+
+    def test_offset_is_clamped(self):
+        for _ in range(5):
+            change_danger_offset("baghdad-mosul", 1)
+        self.assertEqual(get_danger_offset("baghdad-mosul"), MAX_OFFSET)
+        for _ in range(9):
+            change_danger_offset("baghdad-mosul", -1)
+        self.assertEqual(get_danger_offset("baghdad-mosul"), -1)
+        self.assertEqual(get_danger_offset("aleppo-mosul"), 0)
+
+    def test_effective_danger_stays_between_one_and_five(self):
+        change_danger_offset("damascus-mosul", 2)  # desert track, base 4
+        self.assertEqual(effective_danger("mosul", "damascus"), (5, 2))
+        change_danger_offset("aleppo-damascus", -1)  # base 2
+        self.assertEqual(effective_danger("damascus", "aleppo"), (1, -1))
+
+    def test_offset_decays_one_step_per_day(self):
+        change_danger_offset("baghdad-mosul", 2)
+        self.now += self.DAY - 1
+        self.assertEqual(get_danger_offset("baghdad-mosul"), 2)
+        self.now += 1
+        self.assertEqual(get_danger_offset("baghdad-mosul"), 1)
+        self.now += self.DAY * 5
+        self.assertEqual(get_danger_offset("baghdad-mosul"), 0)
+
+        change_danger_offset("baghdad-mosul", -1)
+        self.now += self.DAY
+        self.assertEqual(get_danger_offset("baghdad-mosul"), 0)
+
+    def test_clearing_a_road_many_times_counts_once(self):
+        self.fight_on_tigris(won=True, times=100)
+        self.assertEqual(effective_danger("baghdad", "mosul"), (1, -1))
+        for city in ("baghdad", "mosul"):
+            road_news = [e for e in recent_events(city, 50) if e["kind"] == "road"]
+            self.assertEqual(len(road_news), 1)
+        self.now += self.DAY
+        self.assertEqual(effective_danger("baghdad", "mosul"), (2, 0))
+
+    def test_robbery_raises_danger_and_both_cities_hear(self):
+        self.fight_on_tigris(won=False)
+        self.assertEqual(effective_danger("baghdad", "mosul"), (3, 1))
+        for city in ("baghdad", "mosul"):
+            self.assertEqual(
+                recent_events(city, 1)[0]["summary"],
+                "Robbers grow bolder on the Tigris road after Jan was robbed "
+                "by a Desert Bandit.",
+            )
+        self.assertEqual(recent_events("aleppo"), [])
+
+    def test_paying_and_fleeing_leave_the_road_alone(self):
+        handle_action("RoadPay", on_the_road(new_player()))
+        for roll in (1, 100):
+            with patch("src.encounters.random.randint", return_value=roll):
+                handle_action("RoadFlee", on_the_road(new_player()))
+        self.assertEqual(get_danger_offset("baghdad-mosul"), 0)
+
+    def test_trips_use_todays_danger(self):
+        change_danger_offset("baghdad-mosul", 2)
+        _, player = handle_action("Travel", new_player(), destination="mosul")
+        self.assertEqual(player["travel"]["danger"], 4)
+        change_danger_offset("baghdad-mosul", -1)
+        self.assertEqual(player["travel"]["danger"], 4)  # fixed for this trip
+
+
 class LevelTests(GameTest):
     def test_levels_unlock_camels_escorts_and_desert_track(self):
         player = new_player()
@@ -368,6 +452,14 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("Mosul danger", self.strip(self.page("/")))
         self.change(lambda player: player.update(level=3))
         self.assertIn("Mosul danger 4", self.strip(self.page("/")))
+
+    def test_map_and_strip_show_road_danger(self):
+        self.change(lambda player: change_danger_offset("baghdad-mosul", 1))
+        html = self.page("/")
+        self.assertIn("Mosul danger 3 (+1)", self.strip(html))
+        self.assertIn("Damascus danger 3,", self.strip(html))
+        self.assertIn("3d · danger 3 (+1)", html)
+        self.assertIn("<title>Danger 3</title>", html)
 
     def test_reset_lands_on_the_map(self):
         self.assertEqual(self.client.get("/reset").headers["Location"], "/world")

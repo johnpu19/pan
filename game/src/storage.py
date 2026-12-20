@@ -32,6 +32,12 @@ SCHEMA = (
         half_points INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (player_id, city_id)
     )""",
+    # Shared by all players, see roads.py.
+    """CREATE TABLE IF NOT EXISTS road_state (
+        road_id       TEXT PRIMARY KEY,
+        danger_offset INTEGER NOT NULL DEFAULT 0,
+        updated_at    INTEGER NOT NULL
+    )""",
 )
 
 _connection = ContextVar("connection")

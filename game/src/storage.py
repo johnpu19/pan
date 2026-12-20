@@ -74,7 +74,18 @@ def load_save(save_id):
     row = execute(
         "SELECT player, message FROM saves WHERE id = ?", (save_id,)
     ).fetchone()
-    return (json.loads(row[0]), row[1]) if row else None
+    return (json.loads(row[0]), _read_message(row[1])) if row else None
+
+
+def _read_message(stored):
+    """Messages are text, or {"text", "details"} for fights. Old saves hold text."""
+    if stored is None:
+        return None
+    try:
+        message = json.loads(stored)
+    except ValueError:
+        return stored
+    return message if isinstance(message, (dict, str)) else stored
 
 
 def write_save(save_id, player, message=None):
@@ -82,7 +93,7 @@ def write_save(save_id, player, message=None):
         "INSERT INTO saves (id, player, message) VALUES (?, ?, ?) "
         "ON CONFLICT (id) DO UPDATE "
         "SET player = excluded.player, message = excluded.message",
-        (save_id, json.dumps(player), message),
+        (save_id, json.dumps(player), None if message is None else json.dumps(message)),
     )
 
 

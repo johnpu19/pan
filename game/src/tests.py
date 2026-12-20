@@ -1,12 +1,14 @@
 """Run from the game folder with: python -m unittest src.tests"""
 
 import os
+import random
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from .actions import handle_action
-from .combat import fight
+from .combat import FightResult, _collect_rewards, fight, fight_scene
+from .enemies import ENEMY_GENERATORS
 from .data import CITIES, SPECIALTIES, price_trend
 from .items import create_item_instance
 from .levels import add_xp
@@ -50,6 +52,63 @@ class GameTest(unittest.TestCase):
         self.addCleanup(database.__exit__, None, None, None)
 
 
+class SceneTests(GameTest):
+    def scenes(self, action, enemy="Mercenary", times=40, road=False):
+        random.seed(1)
+        for number in range(times):
+            player = new_player()
+            player["gold"] = 500
+            if number % 2:
+                player["current_health"] = 20  # wounded, so some fights are lost
+            if road:
+                player = on_the_road(player, enemy)
+                player["caravan"] = {"camels": 1, "cargo": {"Silk": 6}}
+            yield handle_action(action, player, enemy)[0]
+
+    def test_city_fights_are_four_lines_with_the_full_log_kept(self):
+        outcomes = set()
+        for message in self.scenes("Fight"):
+            lines = message["text"].split("\n")
+            self.assertLessEqual(len(lines), 4)
+            self.assertEqual(lines[0], "A Mercenary picks a fight with you.")
+            self.assertGreater(len(message["details"]), 4)
+            outcomes.add(lines[2].split(".")[0])
+            if "You defeated" in lines[2]:
+                self.assertTrue(lines[3].startswith("Rewards: "))
+                self.assertIn("XP", lines[3])
+        self.assertEqual(outcomes, {"You defeated the Mercenary", "The Mercenary beat you"})
+
+    def test_road_fights_put_losses_and_road_news_in_the_scene(self):
+        messages = list(self.scenes("RoadFight", "Ghul", times=60, road=True))
+        texts = [m["text"] for m in messages]
+        for text in texts:
+            self.assertLessEqual(len(text.split("\n")), 4)
+        self.assertTrue(any("Cargo lost from your camels" in t for t in texts))
+        self.assertTrue(any("standing in Baghdad rises" in t for t in texts))
+
+    def test_level_up_shows_in_the_rewards_line(self):
+        player = new_player()
+        player["xp"] = 49
+        result = FightResult(True, gains=["10 XP"], notes=["You reached level 2!"])
+        message = fight_scene(player, result, "Opening.")
+        self.assertEqual(message["text"].split("\n")[3], "Rewards: 10 XP. You reached level 2!")
+
+    def test_items_found_get_the_right_article(self):
+        result = FightResult(True)
+        with patch("src.combat.random.randint", return_value=1), \
+                patch("src.combat.random.choice", return_value="iron_scimitar"):
+            _collect_rewards(new_player(), ENEMY_GENERATORS["Mercenary"](), 0, result)
+        self.assertIn("an Iron Scimitar", result.gains)
+
+    def test_old_and_new_messages_load(self):
+        execute("INSERT INTO saves (id, player, message) VALUES ('old', '{}', 'Bought 2 Dates.')")
+        self.assertEqual(load_save("old")[1], "Bought 2 Dates.")
+        write_save("new", {}, {"text": "A fight.", "details": ["Blow."]})
+        self.assertEqual(load_save("new")[1], {"text": "A fight.", "details": ["Blow."]})
+        write_save("plain", {}, "Sold 1 Silk.")
+        self.assertEqual(load_save("plain")[1], "Sold 1 Silk.")
+
+
 class StatsTests(GameTest):
     def test_gear_changes_derived_stats(self):
         player = new_player()
@@ -73,7 +132,7 @@ class StatsTests(GameTest):
         self.assertEqual(player["current_health"], 100)
 
     def test_new_character_can_beat_mercenary(self):
-        wins = sum(fight(new_player(), "Mercenary")[0] for _ in range(300))
+        wins = sum(fight(new_player(), "Mercenary").won for _ in range(300))
         self.assertGreater(wins, 150)
 
 
@@ -214,14 +273,14 @@ class RoadTests(GameTest):
         self.assertIsNotNone(player["travel"]["encounter"])
 
     def test_defeat_costs_camel_cargo_but_not_the_pack(self):
-        with patch("src.encounters.fight", return_value=(False, [])):
+        with patch("src.encounters.fight", return_value=FightResult(False)):
             _, player = handle_action("RoadFight", self.player)
         self.assertEqual(player["gold"], 80)
         self.assertEqual(player["caravan"]["cargo"], {"Silk": 4})
         self.assertEqual(player["trade_inventory"]["Silk"], 5)
 
     def test_victory_raises_standing_at_both_ends(self):
-        with patch("src.encounters.fight", return_value=(True, [])):
+        with patch("src.encounters.fight", return_value=FightResult(True)):
             handle_action("RoadFight", self.player)
         reps = [get_rep("a", city) for city in ("baghdad", "mosul", "aleppo")]
         self.assertEqual(reps, [1, 1, 0])
@@ -266,7 +325,7 @@ class EventTests(GameTest):
 
     def test_city_fights(self):
         for won, verb in ((True, "defeated"), (False, "was beaten by")):
-            with patch("src.actions.fight", return_value=(won, [])):
+            with patch("src.actions.fight", return_value=FightResult(won)):
                 handle_action("Fight", new_player(), "Ayyar")
             event = recent_events("baghdad")[0]
             self.assertEqual(event["kind"], "fight")
@@ -274,7 +333,7 @@ class EventTests(GameTest):
 
     def test_road_encounters(self):
         for won in (True, False):
-            with patch("src.encounters.fight", return_value=(won, [])):
+            with patch("src.encounters.fight", return_value=FightResult(won)):
                 handle_action("RoadFight", on_the_road(new_player()))
         for roll in (1, 100):
             with patch("src.encounters.random.randint", return_value=roll):
@@ -304,7 +363,7 @@ class RoadMemoryTests(GameTest):
 
     def fight_on_tigris(self, won, times=1):
         for _ in range(times):
-            with patch("src.encounters.fight", return_value=(won, [])):
+            with patch("src.encounters.fight", return_value=FightResult(won)):
                 handle_action("RoadFight", on_the_road(new_player()))
 
     def test_offset_is_clamped(self):
@@ -539,6 +598,15 @@ class PageTests(unittest.TestCase):
             finally:
                 self.web.app.static_folder = original
         self.assertIn('<img class="item-icon" src="/static/icons/iron_scimitar.png"', html)
+
+    def test_fight_message_shows_a_short_scene_and_a_collapsed_log(self):
+        self.client.post("/action", data={"action": "Fight", "item_name": "Ayyar",
+                                          "return_to": "world"})
+        html = self.page("/")
+        message = html[html.index('<div class="message">'):html.index("</details>")]
+        self.assertIn("An Ayyar picks a fight with you.", message)
+        self.assertIn("<summary>Full fight</summary>", message)
+        self.assertNotIn("<details>", self.page("/"))  # shown once
 
     def test_reset_lands_on_the_map(self):
         self.assertEqual(self.client.get("/reset").headers["Location"], "/world")

@@ -3,7 +3,7 @@
 import random
 
 from .caravan import caravan_cargo_total, lose_cargo
-from .combat import fight
+from .combat import fight, fight_scene
 from .data import GOODS
 from .enemies import with_article
 from .money import format_money
@@ -96,28 +96,25 @@ def resolve_encounter(player, action):
                 outcome="hurt", cargo_lost=lost)
         return message + (f"\nCargo lost on the way: {lost}." if lost else "")
 
-    log = []
+    opening = f"You stand and fight the {enemy} on the {travel['route_name']}."
     if travel["escort"]:
-        log.append("Your escort strikes first and weakens the enemy.")
-    won, fight_log = fight(
-        player, enemy, ESCORT_ENEMY_HEALTH if travel["escort"] else 1
-    )
-    log += fight_log
+        opening = opening[:-1] + ", and your escort strikes first."
+    result = fight(player, enemy, ESCORT_ENEMY_HEALTH if travel["escort"] else 1)
 
-    if won:
+    if result.won:
         _record(player, "fight", f"drove off {with_article(enemy)}", enemy, won=True)
-        log += road_fight_result(player, with_article(enemy), won=True)
+        notes = road_fight_result(player, with_article(enemy), won=True)
         for city_id in (travel["from"], travel["to"]):
-            log += earn_rep(player, city_id, 1)
-    else:
-        gold_lost = player["gold"] // 5
-        player["gold"] -= gold_lost
-        log.append(f"You lose {format_money(gold_lost)}.")
-        lost = lose_cargo(player, 0.5)
-        _record(player, "fight", f"was robbed by {with_article(enemy)}", enemy,
-                won=False, gold_lost=gold_lost, cargo_lost=lost)
-        log += road_fight_result(player, with_article(enemy), won=False)
-        if lost:
-            log.append(f"Cargo lost from your camels: {lost}.")
+            notes += earn_rep(player, city_id, 1)
+        return fight_scene(player, result, opening, notes=notes)
 
-    return "\n".join(log)
+    gold_lost = player["gold"] // 5
+    player["gold"] -= gold_lost
+    lost = lose_cargo(player, 0.5)
+    _record(player, "fight", f"was robbed by {with_article(enemy)}", enemy,
+            won=False, gold_lost=gold_lost, cargo_lost=lost)
+    losses = [f"You lose {format_money(gold_lost)}."]
+    if lost:
+        losses.append(f"Cargo lost from your camels: {lost}.")
+    losses += road_fight_result(player, with_article(enemy), won=False)
+    return fight_scene(player, result, opening, losses=losses)

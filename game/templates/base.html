@@ -238,6 +238,15 @@
             vertical-align: middle;
         }
 
+        .message details {
+            margin-top: 8px;
+            font-size: 13px;
+        }
+
+        .message summary {
+            cursor: pointer;
+        }
+
         /* ── Page wrapper ── */
         .page {
             padding: 20px;
@@ -298,8 +307,16 @@ Renders a <select> that restores the last submitted value from last_form.
     <div class="page">
 
         {% if message %}
+            {#- The box keeps line breaks, so the tags below sit tight together. -#}
             <div class="message">
-                <strong>{{ message }}</strong>
+                {%- if message is mapping -%}
+                    <strong>{{ message.text }}</strong>
+                    {%- if message.details -%}
+                        <details><summary>Full fight</summary><div class="fight-log">{{ message.details | join("\n") }}</div></details>
+                    {%- endif -%}
+                {%- else -%}
+                    <strong>{{ message }}</strong>
+                {%- endif -%}
             </div>
         {% endif %}
 

@@ -1,10 +1,23 @@
 import random
+from dataclasses import dataclass, field
 
-from .enemies import ENEMY_GENERATORS, LOOT_TABLES
+from .enemies import ENEMY_GENERATORS, LOOT_TABLES, with_article
 from .items import create_item_instance, get_template
 from .levels import add_xp
 from .money import format_money
 from .utils import compute_total_stats
+
+
+@dataclass
+class FightResult:
+    won: bool
+    enemy: str = "Desert Bandit"
+    rounds: int = 0
+    best_hit: int = 0  # your hardest blow
+    worst_blow: int = 0  # the enemy's hardest blow
+    gains: list = field(default_factory=list)  # short words: "10 XP"
+    notes: list = field(default_factory=list)  # sentences worth seeing: level-ups
+    log: list = field(default_factory=list)  # every blow, for the full log
 
 
 def _attack(hit_chance, dodge_chance, damage_min, damage_max, armor):
@@ -16,76 +29,115 @@ def _attack(hit_chance, dodge_chance, damage_min, damage_max, armor):
     return max(random.randint(damage_min, damage_max) - armor, 1)
 
 
-def _collect_rewards(player, enemy, luck):
+def _collect_rewards(player, enemy, luck, result):
     gold = random.randint(enemy.gold_min, enemy.gold_max)
-
     player["gold"] += gold
+    result.gains.append(format_money(gold))
+    result.log.append(f"You earned {format_money(gold)}.")
 
-    log = [f"You earned {format_money(gold)}."]
-    log += add_xp(player, enemy.xp)
+    xp_lines = add_xp(player, enemy.xp)
+    if xp_lines:
+        result.gains.append(f"{enemy.xp} XP")
+        result.notes += xp_lines[1:]  # level-ups and what they unlock
+        result.log += xp_lines
 
     if random.randint(1, 100) <= 25 + luck * 2:
         item = create_item_instance(random.choice(LOOT_TABLES[enemy.name]))
         player["owned_items"][item["instance_id"]] = item
         player["inventory_ids"].append(item["instance_id"])
-        log.append(f"You found: {get_template(item['template_id'])['name']}!")
+        name = get_template(item["template_id"])["name"]
+        result.gains.append(with_article(name))
+        result.log.append(f"You found: {name}!")
     else:
-        log.append("No item dropped.")
-
-    return log
+        result.log.append("No item dropped.")
 
 
 def fight(player, enemy_name, enemy_health_factor=1):
-    """Fight to the end. Returns (won, log lines). A loser is left at 1 health."""
+    """Fight to the end. A loser is left at 1 health."""
     enemy = ENEMY_GENERATORS[enemy_name]()
     enemy.health = round(enemy.health * enemy_health_factor)
 
     stats = compute_total_stats(player)
-    log = []
+    result = FightResult(won=False, enemy=enemy_name)
+    log = result.log
 
     while True:
-        result = _attack(
+        result.rounds += 1
+        hit = _attack(
             stats["hit_chance"],
             enemy.dodge_chance,
             stats["damage_min"] + stats["strength"],
             stats["damage_max"] + stats["strength"],
             enemy.armor,
         )
-        if result == "miss":
+        if hit == "miss":
             log.append(f"You miss the {enemy.name}!")
-        elif result == "dodge":
+        elif hit == "dodge":
             log.append(f"The {enemy.name} dodges your attack!")
         else:
-            enemy.health -= result
+            enemy.health -= hit
+            result.best_hit = max(result.best_hit, hit)
             log.append(
-                f"You hit the {enemy.name} for {result} damage! "
+                f"You hit the {enemy.name} for {hit} damage! "
                 f"(Enemy HP: {max(enemy.health, 0)})"
             )
 
         if enemy.health <= 0:
             log.append(f"You defeated the {enemy.name}!")
-            log += _collect_rewards(player, enemy, stats["luck"])
-            return True, log
+            result.won = True
+            _collect_rewards(player, enemy, stats["luck"], result)
+            return result
 
-        result = _attack(
+        hit = _attack(
             enemy.hit_chance,
             stats["dodge_chance"],
             enemy.damage_min,
             enemy.damage_max,
             stats["armor"],
         )
-        if result == "miss":
+        if hit == "miss":
             log.append(f"The {enemy.name} misses you!")
-        elif result == "dodge":
+        elif hit == "dodge":
             log.append(f"You dodge the {enemy.name}'s attack!")
         else:
-            player["current_health"] -= result
+            player["current_health"] -= hit
+            result.worst_blow = max(result.worst_blow, hit)
             log.append(
-                f"The {enemy.name} hits you for {result} damage! "
+                f"The {enemy.name} hits you for {hit} damage! "
                 f"(Your HP: {max(player['current_health'], 0)})"
             )
 
         if player["current_health"] <= 0:
             player["current_health"] = 1
             log.append(f"You were defeated by the {enemy.name}!")
-            return False, log
+            return result
+
+
+def fight_scene(player, result, opening, losses=(), notes=()):
+    """At most four lines: opening, key moment, result, rewards.
+
+    Returns a message with the full blow-by-blow log kept underneath.
+    """
+    enemy = result.enemy
+    exchanges = f"After {result.rounds} exchange{'s' if result.rounds != 1 else ''}"
+
+    if result.won:
+        moment = f"{exchanges}, your best blow struck for {result.best_hit}."
+        max_health = compute_total_stats(player)["max_health"]
+        outcome = (
+            f"You defeated the {enemy}. "
+            f"Health {player['current_health']} / {max_health}."
+        )
+    else:
+        moment = f"{exchanges}, the {enemy}'s hardest blow took {result.worst_blow} health."
+        outcome = " ".join([f"The {enemy} beat you."] + list(losses))
+
+    lines = [opening, moment, outcome]
+    sentences = list(result.notes) + list(notes)
+    if result.won:
+        rewards = f"Rewards: {', '.join(result.gains)}." if result.gains else ""
+        lines.append(" ".join([rewards] + sentences).strip())
+    elif sentences:
+        lines.append(" ".join(sentences))
+
+    return {"text": "\n".join(line for line in lines if line), "details": result.log}

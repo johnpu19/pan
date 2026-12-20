@@ -11,7 +11,7 @@ from .caravan import (
     sell_camel,
     unload_cargo,
 )
-from .combat import fight
+from .combat import fight, fight_scene
 from .data import SPECIALTIES
 from .encounters import resolve_encounter
 from .enemies import CITY_ENEMIES, with_article
@@ -149,7 +149,8 @@ def city_fight(player, enemy_name):
     if enemy_name not in CITY_ENEMIES:
         enemy_name = random.choice(CITY_ENEMIES)
 
-    won, log = fight(player, enemy_name)
+    result = fight(player, enemy_name)
+    won = result.won
     verb = "defeated" if won else "was beaten by"
     place = f"in {MAP[player['city']]['name']}"
     if player["travel"]["active"]:
@@ -161,7 +162,7 @@ def city_fight(player, enemy_name):
         **event_place(player),
         data={"enemy": enemy_name, "won": won},
     )
-    return "\n".join(log)
+    return fight_scene(player, result, f"{with_article(enemy_name)[0].upper()}{with_article(enemy_name)[1:]} picks a fight with you.")
 
 
 def rest(player):

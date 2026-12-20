@@ -52,6 +52,17 @@ app.secret_key = load_secret_key(app.instance_path)
 app.config["DATABASE"] = os.path.join(app.instance_path, "game.db")
 app.jinja_env.filters["money"] = format_money
 
+SLOT_EMOJI = {"weapon": "⚔️", "head": "🪖", "chest": "🧥", "ring": "💍"}
+
+
+@app.template_global()
+def item_icon(template):
+    """The item's picture if the file exists, otherwise an emoji for its slot."""
+    icon = template.get("icon")
+    if icon and os.path.isfile(os.path.join(app.static_folder, icon)):
+        return {"src": url_for("static", filename=icon)}
+    return {"emoji": SLOT_EMOJI.get(template.get("equip_slot"), "📦")}
+
 
 def in_transaction(view):
     """Run a whole page view or action as one database transaction."""

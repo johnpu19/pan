@@ -511,6 +511,35 @@ class PageTests(unittest.TestCase):
             self.assertIn('<span class="trend trend-high">▲ high</span>', html)
             self.assertEqual(html.count('class="trend trend-'), 5)
 
+    def give_items(self, *template_ids):
+        def give(player):
+            for template_id in template_ids:
+                item = create_item_instance(template_id)
+                player["owned_items"][item["instance_id"]] = item
+                player["inventory_ids"].append(item["instance_id"])
+
+        self.change(give)
+
+    def test_items_without_a_picture_get_an_emoji(self):
+        self.give_items("iron_scimitar", "copper_ring", "leather_vest", "iron_helm")
+        html = self.page("/character")
+        self.assertNotIn("<img", html)
+        for emoji in ("⚔️", "💍", "🧥", "🪖"):
+            self.assertIn(f'<span class="item-icon" aria-hidden="true">{emoji}</span>', html)
+
+    def test_items_with_a_picture_use_it(self):
+        self.give_items("iron_scimitar")
+        with tempfile.TemporaryDirectory() as static:
+            os.makedirs(os.path.join(static, "icons"))
+            open(os.path.join(static, "icons", "iron_scimitar.png"), "wb").close()
+            original = self.web.app.static_folder
+            self.web.app.static_folder = static
+            try:
+                html = self.page("/character")
+            finally:
+                self.web.app.static_folder = original
+        self.assertIn('<img class="item-icon" src="/static/icons/iron_scimitar.png"', html)
+
     def test_reset_lands_on_the_map(self):
         self.assertEqual(self.client.get("/reset").headers["Location"], "/world")
 

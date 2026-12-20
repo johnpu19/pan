@@ -35,7 +35,7 @@
                         {% if item_id and item_id in player.owned_items %}
                             {% set template = ITEM_TEMPLATES[player.owned_items[item_id].template_id] %}
 
-                            {{ template.name }}
+                            {{ icon(template) }} {{ template.name }}
 
                             {% if template.base_stats %}
                                 (
@@ -78,7 +78,7 @@
                         {% set template = ITEM_TEMPLATES[item.template_id] %}
 
                         <li>
-                            {{ template.name }}
+                            {{ icon(template) }} {{ template.name }}
                             — Value: {{ template.value | money }}
                             — Sell: {{ (template.value // 2) | money }}
 

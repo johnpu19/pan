@@ -231,6 +231,13 @@
             color: #7a6a4a;
         }
 
+        .item-icon {
+            display: inline-block;
+            width: 20px;
+            text-align: center;
+            vertical-align: middle;
+        }
+
         /* ── Page wrapper ── */
         .page {
             padding: 20px;
@@ -238,6 +245,7 @@
     </style>
 {% macro offset_label(offset) %}{% if offset > 0 %} (+{{ offset }}){% elif offset < 0 %} ({{ offset }}){% endif %}{% endmacro %}
 {% macro trend(prices) %}<span class="trend trend-{{ prices.trend }}">{% if prices.trend == "high" %}▲ high{% elif prices.trend == "low" %}▼ low{% else %}– average{% endif %}</span>{% endmacro %}
+{% macro icon(template) %}{% set found = item_icon(template) %}{% if found.src %}<img class="item-icon" src="{{ found.src }}" alt="" width="20" height="20">{% else %}<span class="item-icon" aria-hidden="true">{{ found.emoji }}</span>{% endif %}{% endmacro %}
 {% macro select(name, options, default="") %}
 {#
 Renders a <select> that restores the last submitted value from last_form.

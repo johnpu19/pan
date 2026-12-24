@@ -38,25 +38,9 @@
         {% endif %}
     </div>
 
-    <div class="section">
-        <h3>Buy / Sell Camels</h3>
-        {% if player.travel.active %}
-            <p>You can only buy and sell camels in a city.</p>
-        {% else %}
-        <p>Buy price: <strong>{{ CAMEL_BUY_PRICE | money }}</strong> per camel
-            — Sell price: <strong>{{ CAMEL_SELL_PRICE | money }}</strong> per camel
-            — Each camel carries <strong>{{ CAMEL_CAPACITY }} units</strong>
-        </p>
-        <p>Your money: <strong>{{ player.gold | money }}</strong></p>
-
-        <form method="post" action="{{ url_for('action') }}">
-            <input type="hidden" name="return_to" value="caravan">
-            <input type="number" name="quantity" value="1" min="1" style="width:50px">
-            <button type="submit" name="action" value="BuyCamel">Buy Camels</button>
-            <button type="submit" name="action" value="SellCamel">Sell Camels</button>
-        </form>
-        {% endif %}
-    </div>
+    {% if not player.travel.active %}
+        <p>Camels are bought and sold at the <a href="{{ url_for('city', place='inn') }}">caravanserai</a>.</p>
+    {% endif %}
 
     <div class="section">
         <h3>Load Goods onto Caravan</h3>

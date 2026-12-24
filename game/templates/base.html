@@ -158,16 +158,6 @@
             color: #3e2f1c;
         }
 
-        .fold {
-            margin: 12px 0;
-        }
-
-        .fold summary {
-            cursor: pointer;
-            font-weight: bold;
-            color: #3e2f1c;
-        }
-
         .city-panel button {
             width: 100%;
             margin-top: 4px;
@@ -175,6 +165,99 @@
 
         .city-panel .inline-buttons button {
             width: auto;
+        }
+
+        /* ── City map: the picture with one panel beside it ── */
+        .city-page h1 {
+            margin: 0 0 12px;
+        }
+
+        .city-columns {
+            display: grid;
+            grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+            gap: 18px;
+            align-items: start;
+            max-width: 1160px;
+        }
+
+        .city-map {
+            display: block;
+            width: 100%;
+            height: auto;
+            border: 1px solid #c9b88c;
+        }
+
+        .place .tag {
+            fill: #fff8dc;
+        }
+
+        .place text {
+            font: 600 21px Georgia, serif;
+            fill: #3e2f1c;
+        }
+
+        .place:hover .tag {
+            fill: #ffffff;
+        }
+
+        .place:focus-visible {
+            outline: none;
+        }
+
+        .place:focus-visible .tag {
+            stroke: #3e2f1c;
+            stroke-width: 3;
+        }
+
+        .place.open .tag {
+            fill: var(--accent);
+        }
+
+        .place.open text {
+            fill: #ffffff;
+        }
+
+        .place-panel h2 {
+            margin: 0 0 6px;
+        }
+
+        .place-panel h3 {
+            margin: 18px 0 4px;
+        }
+
+        .place-panel summary {
+            cursor: pointer;
+            margin-top: 14px;
+        }
+
+        .place-panel button {
+            min-height: 36px;
+        }
+
+        .row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 10px;
+            align-items: center;
+            padding: 6px 0;
+        }
+
+        .row span {
+            flex: 1 1 160px;
+        }
+
+        .scroll {
+            overflow-x: auto;
+        }
+
+        table.prices {
+            width: 100%;
+            font-size: 13px;
+        }
+
+        table.prices th,
+        table.prices td {
+            padding: 3px 5px;
         }
 
         /* ── Caravan display ── */
@@ -301,7 +384,7 @@ Renders a <select> that restores the last submitted value from last_form.
     <div class="nav">
         <a href="{{ url_for('world') }}"     class="{% if active_page == 'world'     %}active{% endif %}">Map</a>
         <a href="{{ url_for('character') }}" class="{% if active_page == 'character' %}active{% endif %}">Character</a>
-        <a href="{{ url_for('market') }}"    class="{% if active_page == 'market'    %}active{% endif %}">Souq & City</a>
+        <a href="{{ url_for('city') }}"      class="{% if active_page == 'city'      %}active{% endif %}">City</a>
         <a href="{{ url_for('caravan') }}"   class="{% if active_page == 'caravan'   %}active{% endif %}">Caravan</a>
         <a href="{{ url_for('start') }}">Characters</a>
     </div>

@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block content %}
+{% if player.travel.active %}
+    <div class="section">
+        <h2>On the road</h2>
+        <p>You can walk around a city once you arrive in {{ MAP[player.travel.to].name }}.</p>
+        <p><a href="{{ url_for('world') }}">Back to the world map</a></p>
+    </div>
+{% else %}
+{% macro form_start(back="city") %}
+<form method="post" action="{{ url_for('action') }}" class="inline-buttons">
+    <input type="hidden" name="return_to" value="{{ back }}">
+    <input type="hidden" name="place" value="{{ place }}">
+{% endmacro %}
+
+<div class="city-page" style="--accent: {{ city.accent }}">
+    <h1>{{ MAP[player.city].name }}</h1>
+    <div class="city-columns">
+    <svg class="city-map" viewBox="0 0 640 520" role="group" aria-label="Map of {{ MAP[player.city].name }} seen from above"
+        style="background: {{ city.land }}">
+        {{ city.background | safe }}
+        {% for spot in city.places %}
+            <a href="{{ url_for('city', place=spot.id) }}" class="place{% if spot.id == place %} open{% endif %}"
+                aria-label="{{ spot.name }}"{% if spot.id == place %} aria-current="true"{% endif %}>
+                <g transform="translate({{ spot.x }} {{ spot.y }})">
+                    <rect x="-64" y="-44" width="128" height="104" fill="transparent" />
+                    {{ spot.art | safe }}
+                    <rect class="tag" x="{{ -spot.tag_width / 2 }}" y="34" width="{{ spot.tag_width }}" height="31" rx="15" />
+                    <text y="57" text-anchor="middle">{{ spot.name }}</text>
+                </g>
+            </a>
+        {% endfor %}
+    </svg>
+
+    <section class="panel place-panel">
+    {% if not place %}
+        <h2>{{ MAP[player.city].name }}</h2>
+        <p>{{ MAP[player.city].description }}</p>
+        <p>Click a place on the map to go there.</p>
+
+    {% elif place == "souq" %}
+        <h2>Souq</h2>
+        <p>Made here and cheap: {{ SPECIALTIES[player.city].makes | join(", ") }}.
+            In demand: {{ SPECIALTIES[player.city].wants | join(", ") }}.</p>
+        {% set return_to = "city" %}
+        {% include "_souq.html" %}
+        <details>
+            <summary>How prices work</summary>
+            <p>Prices include your {{ (trade_bonus * 100) | round(1) }}% trade bonus.
+                ▲ high and ▼ low compare this city with the average of all four.</p>
+            <p>Selling a lot of one good pushes its price down here, and buying pushes it up, for
+                everyone. It returns to normal within {{ price_days }} days.</p>
+            <p>Every {{ UNITS_PER_REP }} units in one trade raise your standing here by 1, up to
+                {{ MAX_TRADE_REP_PER_VISIT }} per visit
+                ({{ player.visit_trade_rep }}/{{ MAX_TRADE_REP_PER_VISIT }} this visit).</p>
+        </details>
+
+    {% elif place == "coffee" %}
+        <h2>Coffee house</h2>
+        <h3>Notice board</h3>
+        {% for offer in notice_board %}
+            {{ form_start() }}
+                <input type="hidden" name="item_name" value="{{ offer.offer_id }}">
+                <div class="row">
+                    <span>{{ offer.text }}: {{ offer.reward | money }}, {{ offer.days }} days.
+                        {% if offer.missing %}<em>{{ offer.missing }}</em>{% endif %}</span>
+                    {% if not offer.missing %}<button type="submit" name="action" value="TakeContract">Take</button>{% endif %}
+                </div>
+            </form>
+        {% else %}
+            <p>Nothing new right now.</p>
+        {% endfor %}
+        <details>
+            <summary>Recent in {{ MAP[player.city].name }}</summary>
+            {% if events %}
+                <ul>{% for event in events %}<li>{{ event.summary }}</li>{% endfor %}</ul>
+            {% else %}
+                <p><em>Nothing worth telling yet.</em></p>
+            {% endif %}
+        </details>
+
+    {% elif place == "inn" %}
+        <h2>Caravanserai</h2>
+        <p>Health {{ player.current_health }} / {{ total_stats.max_health }}.</p>
+        {{ form_start() }}
+            <div class="row"><span>A bed: half your health for {{ rest_cost | money }}</span>
+                <button type="submit" name="action" value="Rest">Rest</button></div>
+            <div class="row"><span>The hakim: full health for {{ healer_cost | money }}</span>
+                <button type="submit" name="action" value="Visit Healer">Heal</button></div>
+        </form>
+        <h3>Camels: {{ player.caravan.camels }} of {{ max_camels }}</h3>
+        {{ form_start() }}
+            <p>Buy for {{ CAMEL_BUY_PRICE | money }}, sell for {{ CAMEL_SELL_PRICE | money }}.
+                Each carries {{ CAMEL_CAPACITY }} units.</p>
+            <input type="number" name="quantity" value="1" min="1" style="width:60px" aria-label="Camels">
+            <button type="submit" name="action" value="BuyCamel">Buy camels</button>
+            <button type="submit" name="action" value="SellCamel">Sell camels</button>
+        </form>
+
+    {% elif place == "special" %}
+        <h2>{{ special.name }}</h2>
+        <p>{{ special.text }}</p>
+        {{ form_start() }}
+            {{ select("item_name", training_options) }}
+            <button type="submit" name="action" value="Train">Train</button>
+        </form>
+
+    {% elif place == "gate" %}
+        <h2>City gate</h2>
+        {% for dest_id, route in available_destinations.items() %}
+            {{ form_start("world") }}
+                <input type="hidden" name="destination" value="{{ dest_id }}">
+                <div class="row">
+                    <span><strong>{{ MAP[dest_id].name }}</strong>, {{ route.route_name }}: {{ route.distance }} days,
+                        danger {{ route.danger }}{{ offset_label(route.danger_offset) }}</span>
+                    <button type="submit" name="action" value="Travel">Travel</button>
+                    {% if can_hire_escort %}
+                        <button type="submit" name="action" value="Travel With Escort">Escort ({{ escort_cost(route) | money }})</button>
+                    {% endif %}
+                </div>
+            </form>
+        {% endfor %}
+        <h3>Trouble outside the walls</h3>
+        {{ form_start() }}
+            <input type="hidden" name="action" value="Fight">
+            {{ select("item_name", [("", "Random enemy")] + enemies) }}
+            <button type="submit">Fight!</button>
+        </form>
+        <p><a href="{{ url_for('world') }}">Back to the world map</a></p>
+    {% endif %}
+    </section>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

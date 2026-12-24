@@ -7,6 +7,7 @@ import time
 import unittest
 from email.utils import parsedate_to_datetime
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 # Tests must never touch the real saves in the home folder.
 _test_data = tempfile.TemporaryDirectory()
@@ -16,6 +17,7 @@ from .actions import handle_action
 from .bandits import NAMES, TRAITS, bandit_enemy, bandit_on, living_bandits
 from .caravan import goods_owned, pack_free_space
 from .caravanserai import at_halfway, get_inn
+from .city_art import COLOURS, HEIGHT, PLACES, SPECIAL_NAMES, WIDTH, city_map
 from .contracts import (
     MAX_CONTRACTS,
     board,
@@ -1774,12 +1776,37 @@ class WebTest(unittest.TestCase):
         return response.get_data(as_text=True)
 
 
+class CityArtTests(unittest.TestCase):
+    def test_places_never_cover_each_other(self):
+        for city in MAP:
+            boxes = []
+            for place in city_map(city)["places"]:
+                x, y, half = place["x"], place["y"], place["tag_width"] / 2
+                boxes += [(place["id"], x - 60, y - 42, x + 60, y + 33),
+                          (place["id"], x - half, y + 34, x + half, y + 65)]
+            for i, (one, *a) in enumerate(boxes):
+                self.assertTrue(0 <= a[0] and a[2] <= WIDTH and 0 <= a[1] and a[3] <= HEIGHT,
+                                (city, one))
+                for other, *b in boxes[i + 1:]:
+                    apart = (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
+                    self.assertTrue(one == other or apart, (city, one, other))
+
+    def test_drawings_are_valid_and_different(self):
+        for city in MAP:
+            art = city_map(city)
+            for svg in [art["background"]] + [p["art"] for p in art["places"]]:
+                ElementTree.fromstring(f"<svg>{svg}</svg>")
+        self.assertEqual(len({c["land"] for c in COLOURS.values()}), 4)
+        self.assertEqual(len({c["accent"] for c in COLOURS.values()}), 4)
+        self.assertEqual(len({city_map(c)["background"] for c in MAP}), 4)
+
+
 class PageTests(WebTest):
     def test_home_is_the_map_with_the_city_panel(self):
         html = self.page("/")
         self.assertIn('id="game-map"', html)
         self.assertIn('class="panel city-panel"', html)
-        for action in ("Buy", "Sell", "Rest", "Visit Healer"):
+        for action in ("Buy", "Sell", "BuyMax", "SellAll"):
             self.assertIn(f'value="{action}"', html)
         self.assertEqual(self.page("/world"), html)
 
@@ -1799,7 +1826,7 @@ class PageTests(WebTest):
             record_event("trade", "Someone in Mosul.", city_id="mosul")
 
         self.change(setup)
-        for path in ("/", "/character", "/market", "/caravan"):
+        for path in ("/", "/character", "/city?place=souq", "/caravan"):
             strip = self.strip(self.page(path))
             for text in ("Baghdad", "Known (20)", "Jan sold 3 Dates in Baghdad.",
                          "Damascus danger 3", "Mosul danger 2"):
@@ -1862,7 +1889,7 @@ class PageTests(WebTest):
         self.assertIn("<span>Empty</span>", html)
 
     def test_price_arrows_on_both_pages(self):
-        for path in ("/", "/market"):
+        for path in ("/", "/city?place=souq"):
             html = self.page(path)
             self.assertIn('<span class="trend trend-low">▼ low</span>', html)
             self.assertIn('<span class="trend trend-high">▲ high</span>', html)
@@ -1903,13 +1930,13 @@ class PageTests(WebTest):
 
         self.change(lambda player: (player["trade_inventory"].update(Robes=2),
                                     player["travel"].update(active=False)))
-        for path in ("/", "/market"):
+        for path in ("/", "/city?place=souq"):
             self.assertIn("<td>–</td>", self.page(path))
         self.page("/caravan")
 
     def test_moved_prices_are_shown_on_both_pages(self):
         self.change(lambda player: move_price("baghdad", "Silk", -32))
-        for path in ("/", "/market"):
+        for path in ("/", "/city?place=souq"):
             html = self.page(path)
             self.assertEqual(html.count("8% below normal"), 1)
             self.assertNotIn("above normal", html)
@@ -1943,13 +1970,57 @@ class PageTests(WebTest):
         self.assertIn("<summary>Full fight</summary>", message)
         self.assertNotIn("<details>", self.page("/"))  # shown once
 
-    def test_common_city_actions_are_on_the_map(self):
+    def test_the_world_map_keeps_only_quick_trading(self):
         html = self.page("/")
-        panel = html[html.index('class="panel city-panel"'):]
-        for action in ("Buy", "Sell", "SellAll", "Rest", "Visit Healer", "Fight"):
-            self.assertIn(f'value="{action}"', panel)
-        self.assertIn('<option value="Mercenary"', panel)
-        self.assertNotIn('<option value="Ghul"', panel)
+        for action in ("Rest", "Visit Healer", "Fight", "Train", "TakeContract"):
+            self.assertNotIn(f'value="{action}"', html)
+        self.assertIn('<a href="/city" aria-label="Walk into Baghdad">', html)
+
+    def test_every_city_action_has_one_place(self):
+        homes = {
+            "souq": ("Buy", "BuyMax", "Sell", "SellAll"),
+            "coffee": ("TakeContract",),
+            "inn": ("Rest", "Visit Healer", "BuyCamel", "SellCamel"),
+            "special": ("Train",),
+            "gate": ("Travel", "Fight"),
+        }
+        self.assertEqual(set(homes), set(PLACES))
+        self.change(lambda player: player["caravan"].update(camels=2))
+        pages = {place: self.page(f"/city?place={place}") for place in PLACES}
+        for home, actions in homes.items():
+            for action in actions:
+                for place, html in pages.items():
+                    self.assertEqual(
+                        f'value="{action}"' in html, place == home, (action, place))
+        self.assertIn('<option value="Mercenary"', pages["gate"])
+        self.assertNotIn('<option value="Ghul"', pages["gate"])
+
+    def test_every_city_has_its_five_places(self):
+        for city, special in SPECIAL_NAMES.items():
+            self.change(lambda player: player.update(city=city))
+            html = self.page("/city")
+            self.assertEqual(html.count('class="place"'), 5)
+            self.assertIn(f">{special}</text>", html)
+            self.assertIn("Click a place on the map", html)
+            for place in PLACES:
+                html = self.page(f"/city?place={place}")
+                self.assertEqual(html.count('class="place open"'), 1)
+                self.assertEqual(html.count("place-panel\">"), 1)
+
+    def test_unknown_places_just_show_the_map(self):
+        for path in ("/city?place=palace", "/city?place="):
+            self.assertIn("Click a place on the map", self.page(path))
+
+    def test_actions_come_back_to_the_same_place(self):
+        response = self.client.post("/action", data={
+            "action": "Rest", "return_to": "city", "place": "inn"})
+        self.assertEqual(response.headers["Location"], "/city?place=inn")
+        response = self.client.post("/action", data={
+            "action": "Travel", "destination": "mosul", "return_to": "world"})
+        self.assertEqual(response.headers["Location"], "/world")
+        html = self.page("/city?place=souq")
+        self.assertIn("once you arrive in Mosul", html)
+        self.assertNotIn('value="Buy"', html)
 
     def test_fight_from_the_map_returns_to_the_map(self):
         response = self.client.post("/action", data={
@@ -1958,7 +2029,7 @@ class PageTests(WebTest):
         self.assertIn("A Rival Trader picks a fight with you.", self.page("/"))
 
     def test_pages_remember_the_scroll_position(self):
-        for path in ("/", "/market", "/caravan", "/character"):
+        for path in ("/", "/city?place=souq", "/caravan", "/character"):
             self.assertIn('sessionStorage.setItem("scroll"', self.page(path))
 
     def test_inn_panel_and_map_icon(self):
@@ -2029,7 +2100,7 @@ class StartScreenTests(WebTest):
 
     def test_without_a_character_every_page_leads_to_the_start_screen(self):
         visitor = self.web.app.test_client()
-        for path in ("/", "/world", "/market", "/caravan", "/character"):
+        for path in ("/", "/world", "/city?place=souq", "/caravan", "/character"):
             self.assertEqual(visitor.get(path).headers["Location"], "/start")
         response = visitor.post("/action", data={"action": "Rest"})
         self.assertEqual(response.headers["Location"], "/start")
@@ -2061,16 +2132,16 @@ class StartScreenTests(WebTest):
 
     def test_notice_board_and_contracts_on_the_page(self):
         self.change(lambda player: put_bandit())
-        html = self.page("/")
+        html = self.page("/city?place=coffee")
         self.assertEqual(html.count('value="TakeContract"') + html.count("<em>You need room"), 4)
         self.assertIn("Beat Zahir the Grey on the Tigris road: 6 dinars, 7 days.", html)
         with transaction(self.database):
             offers = board("baghdad")
         for offer in (offers[0], offers[1], offers[-1]):  # deliver, supply, bounty
             self.post("TakeContract", offer["offer_id"])
+        self.assertIn("You already have 3 contracts.", self.page("/city?place=coffee"))
         html = self.page("/")
         self.assertIn("Your contracts 3/3", html)
-        self.assertIn("You already have 3 contracts.", html)
         self.assertIn("Sealed goods", html)
         self.assertNotIn('value="HandOver"', html)
         self.change(lambda player: player["caravan"].update(
@@ -2080,32 +2151,13 @@ class StartScreenTests(WebTest):
         self.assertIn("Contract done: bring", self.page("/"))
         self.page("/caravan")
 
-    def test_board_and_fight_are_folded_but_contracts_are_not(self):
-        def folded(html, name):
-            start = html.index(f'<details class="fold" id="fold-{name}">')
-            return html[start:html.index("</details>", start)]
-
-        with transaction(self.database):
-            put_bandit()
-            offer = board("baghdad")[1]
-        html = self.page("/")
-        self.assertIn("<summary>Notice board (4 offers)</summary>", html)
-        self.assertEqual(folded(html, "board").count('name="item_name"'), 4)
-        self.assertIn('value="Fight"', folded(html, "fight"))
-        self.assertNotIn('value="Rest"', folded(html, "fight"))
-
-        self.post("TakeContract", offer["offer_id"])
-        html = self.page("/")
-        self.assertIn("Notice board (3 offers)", html)
-        self.assertLess(html.index("Your contracts 1/3"), html.index('id="fold-board"'))
-
     def test_an_ended_contract_is_told_when_the_page_opens(self):
         with transaction(self.database):
             offer = board("baghdad")[1]
         self.post("TakeContract", offer["offer_id"])
         self.page("/")
         self.change(lambda player: execute("UPDATE contracts SET deadline = 1"))
-        self.assertIn("A contract ran out", self.page("/market"))
+        self.assertIn("A contract ran out", self.page("/city?place=souq"))
         self.assertNotIn("A contract ran out", self.page("/"))
 
     def test_bandits_hunting_and_stolen_goods_on_the_page(self):
@@ -2138,7 +2190,7 @@ class StartScreenTests(WebTest):
         self.assertNotIn('value="PickUp"', self.page("/"))
 
     def test_buy_max_is_on_both_souqs(self):
-        for path in ("/", "/market"):
+        for path in ("/", "/city?place=souq"):
             self.assertIn('value="BuyMax"', self.page(path))
 
     def test_a_traveling_character_shows_the_road(self):

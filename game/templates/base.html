@@ -246,6 +246,17 @@
             flex: 1 1 160px;
         }
 
+        .person {
+            margin-top: 18px;
+            padding-top: 12px;
+            border-top: 2px solid var(--accent);
+        }
+
+        .person blockquote {
+            margin: 8px 0 0;
+            font-style: italic;
+        }
+
         .scroll {
             overflow-x: auto;
         }
@@ -400,16 +411,18 @@ Renders a <select> that restores the last submitted value from last_form.
 
     <div class="page">
 
-        {% if message %}
+        {# What people say is shown beside them in the city, not up here. #}
+        {% set notice = message.news if message.speaker else message %}
+        {% if notice %}
             {#- The box keeps line breaks, so the tags below sit tight together. -#}
             <div class="message">
-                {%- if message is mapping -%}
-                    <strong>{{ message.text }}</strong>
-                    {%- if message.details -%}
-                        <details><summary>Full fight</summary><div class="fight-log">{{ message.details | join("\n") }}</div></details>
+                {%- if notice is mapping -%}
+                    <strong>{{ notice.text }}</strong>
+                    {%- if notice.details -%}
+                        <details><summary>Full fight</summary><div class="fight-log">{{ notice.details | join("\n") }}</div></details>
                     {%- endif -%}
                 {%- else -%}
-                    <strong>{{ message }}</strong>
+                    <strong>{{ notice }}</strong>
                 {%- endif -%}
             </div>
         {% endif %}

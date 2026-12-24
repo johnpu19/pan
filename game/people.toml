@@ -1,0 +1,379 @@
+# The people of the cities. Edit this file, save it, and reload the city page.
+# If something is wrong here, the city page tells you what, and the game goes on.
+#
+# A person needs:
+#   name         must be unique. They remember the player by this name, so after
+#                a new name they are a stranger again.
+#   city         baghdad, damascus, aleppo or mosul
+#   place        souq, coffee house, caravanserai, gate, or the city's own place:
+#                library, bladesmith, khan, bridge
+#   personality  one short line, shown under the name
+#   likes        a good the player can give them: Spices, Silk, Dates, Carpets,
+#                Incense or Robes
+#
+# Each [[person.line]] has something to say, and when it may be said. The game
+# picks one of the lines that fit right now. Everyone needs at least one line
+# with when = "any". Words in {braces} are filled in by the game.
+#
+#   when              it fits if                                 extra words
+#   any               always
+#   first meeting     you talk for the first time
+#   stranger          your standing in this city is Stranger
+#   known             ... Known
+#   respected         ... Respected
+#   honoured          ... Honoured
+#   distrusted        ... Distrusted or Notorious
+#   you bought        your last trade was buying                 {good} {quantity} {trade_city}
+#   you sold          your last trade was selling                {good} {quantity} {trade_city}
+#   you won           you won your last fight                    {enemy}
+#   you lost          you lost your last fight                   {enemy}
+#   trade tip         a good from here pays in a city next door   {good} {price_city}
+#   price high        a price somewhere is above normal          {good} {price_city} {percent}
+#   price low         a price somewhere is below normal          {good} {price_city} {percent}
+#   road dangerous    a road from here is worse than usual, or 4+ {road} {road_city} {danger}
+#   road quiet        a road from here is better than usual, or 1 {road} {road_city} {danger}
+#   bandit nearby     a named bandit lives on a road from here   {bandit} {road} {road_city}
+#   gift now          you just gave them something               {good} {gifts}
+#   after gift        you gave them something before             {gifts}
+#
+# {name} (the player) and {city} (this city) work in every line.
+
+
+# ── Baghdad ──────────────────────────────────────────────────────────────
+
+[[person]]
+name = "Maryam the Copyist"
+city = "baghdad"
+place = "library"
+personality = "Patient, precise, a little dry."
+likes = "Incense"
+
+  [[person.line]]
+  when = "first meeting"
+  say = "A new face. I am Maryam. Mind the ink, it outlives us all."
+  [[person.line]]
+  when = "any"
+  say = "I have copied this map four times. The coast moves every time."
+  [[person.line]]
+  when = "any"
+  say = "Quiet, please. The astronomers were up all night."
+  [[person.line]]
+  when = "known"
+  say = "{name}. I have written your name down. Spelled correctly, I hope."
+  [[person.line]]
+  when = "respected"
+  say = "Two scholars asked me about you, {name}. I told them only the good parts."
+  [[person.line]]
+  when = "distrusted"
+  say = "Please keep your hands where I can see them. The books are old."
+  [[person.line]]
+  when = "price high"
+  say = "A letter from {price_city} says {good} costs {percent}% more than normal there."
+  [[person.line]]
+  when = "price low"
+  say = "They write that {good} is {percent}% below normal in {price_city}. Someone sold too much."
+  [[person.line]]
+  when = "you sold"
+  say = "You sold {quantity} {good} in {trade_city}. It is already in a ledger. Everything is."
+  [[person.line]]
+  when = "gift now"
+  say = "{good}! The reading room will smell of something other than goat leather. Thank you."
+  [[person.line]]
+  when = "after gift"
+  say = "I still think of your gift when the lamps smoke. Sit wherever you like."
+
+[[person]]
+name = "Yusuf Half-Cup"
+city = "baghdad"
+place = "coffee house"
+personality = "A cheerful gossip who never fills it to the top."
+likes = "Dates"
+
+  [[person.line]]
+  when = "first meeting"
+  say = "Welcome, welcome! I am Yusuf. The cup is half full, my friend, always half full."
+  [[person.line]]
+  when = "any"
+  say = "I never repeat gossip. So listen carefully the first time."
+  [[person.line]]
+  when = "any"
+  say = "The poet at the corner table has owed me for nine cups since spring."
+  [[person.line]]
+  when = "known"
+  say = "{name}! Half of {city} knows you by now. The other half asks me."
+  [[person.line]]
+  when = "honoured"
+  say = "For you, {name}, the good cups. Still half full. I have principles."
+  [[person.line]]
+  when = "bandit nearby"
+  say = "{bandit} is on the {road} again. Leave your best goods at home, or take a friend."
+  [[person.line]]
+  when = "road dangerous"
+  say = "Nobody laughs about the {road} today. Danger {danger}, they say."
+  [[person.line]]
+  when = "you won"
+  say = "Is it true? You beat {enemy}? I have already told it better than it happened."
+  [[person.line]]
+  when = "you lost"
+  say = "I heard about {enemy}. Sit. Nobody here saw anything, and everybody knows."
+  [[person.line]]
+  when = "gift now"
+  say = "{good}, for me? Careful, or I will have to fill your cup."
+  [[person.line]]
+  when = "after gift"
+  say = "My generous friend! Look: almost to the brim. Tell no one."
+
+
+# ── Damascus ─────────────────────────────────────────────────────────────
+
+[[person]]
+name = "Nura of the Forge"
+city = "damascus"
+place = "bladesmith"
+personality = "Blunt, proud of her steel, short on words."
+likes = "Spices"
+
+  [[person.line]]
+  when = "first meeting"
+  say = "Nura. I make blades. Talk while I work, the iron will not wait."
+  [[person.line]]
+  when = "any"
+  say = "Good steel is folded, not hurried. Same with people."
+  [[person.line]]
+  when = "any"
+  say = "If a man says his sword is the best in Damascus, ask him who made it."
+  [[person.line]]
+  when = "stranger"
+  say = "I do not know you yet. That is not an insult. It is only early."
+  [[person.line]]
+  when = "respected"
+  say = "They speak well of you in {city}, {name}. I listen to that more than to swords."
+  [[person.line]]
+  when = "you won"
+  say = "You stood against {enemy} and walked away. Show me your blade. No, the edge."
+  [[person.line]]
+  when = "you lost"
+  say = "{enemy} got the better of you? Then you learned something. Come back sharper."
+  [[person.line]]
+  when = "bandit nearby"
+  say = "{bandit} works the {road}. I know that knife. I did not make it."
+  [[person.line]]
+  when = "road quiet"
+  say = "The {road} is quiet these days. Bad for business. Good for you."
+  [[person.line]]
+  when = "gift now"
+  say = "{good}. Hm. My lunch thanks you. So do I."
+  [[person.line]]
+  when = "after gift"
+  say = "You again. Good. Stand by the fire, it is the best seat."
+
+[[person]]
+name = "Idris Longtale"
+city = "damascus"
+place = "coffee house"
+personality = "An old storyteller. Every answer takes a detour."
+likes = "Silk"
+
+  [[person.line]]
+  when = "first meeting"
+  say = "Ah, a listener! I am Idris. This story begins with a well, a donkey and my uncle."
+  [[person.line]]
+  when = "any"
+  say = "Where was I? The donkey. No. The donkey comes later."
+  [[person.line]]
+  when = "any"
+  say = "Every true story has one lie in it, or nobody believes it."
+  [[person.line]]
+  when = "known"
+  say = "There is a merchant in my new story. I will not say who, {name}."
+  [[person.line]]
+  when = "distrusted"
+  say = "I tell a story about a merchant nobody trusted. It is short. It ends alone."
+  [[person.line]]
+  when = "trade tip"
+  say = "My uncle grew rich carrying {good} from here to {price_city}. Then came the donkey."
+  [[person.line]]
+  when = "price high"
+  say = "In {price_city} they pay {percent}% over the usual for {good}. That part is no story."
+  [[person.line]]
+  when = "you bought"
+  say = "{quantity} {good} from {trade_city}! In my version it was a hundred."
+  [[person.line]]
+  when = "road dangerous"
+  say = "Once upon a time the {road} was safe. That was not this week."
+  [[person.line]]
+  when = "gift now"
+  say = "{good}! The hero always receives a gift. I had not expected to be the hero."
+  [[person.line]]
+  when = "after gift"
+  say = "For a friend, {name}, I tell the ending first: they all get home."
+
+
+# ── Aleppo ───────────────────────────────────────────────────────────────
+
+[[person]]
+name = "Layla of the Scales"
+city = "aleppo"
+place = "khan"
+personality = "Quick with numbers, quicker with a smile."
+likes = "Carpets"
+
+  [[person.line]]
+  when = "first meeting"
+  say = "Layla. I weigh what others guess. You look like a careful one."
+  [[person.line]]
+  when = "any"
+  say = "Three things never lie: my scales, my mother, and an empty purse."
+  [[person.line]]
+  when = "any"
+  say = "Soap from the left, silk from the right. If you sneeze, it is the pepper."
+  [[person.line]]
+  when = "known"
+  say = "Your name is good on a receipt now, {name}. That is worth more than a seal."
+  [[person.line]]
+  when = "honoured"
+  say = "For you I do not even check the weight. Well. Once."
+  [[person.line]]
+  when = "trade tip"
+  say = "If I had camels, I would take {good} to {price_city}. But then who would count?"
+  [[person.line]]
+  when = "price low"
+  say = "{good} in {price_city}: {percent}% under normal. It will climb again within two days."
+  [[person.line]]
+  when = "price high"
+  say = "{good} in {price_city}: {percent}% above normal. Do not dawdle, it never lasts."
+  [[person.line]]
+  when = "you sold"
+  say = "{quantity} {good} sold in {trade_city}. Did you count the money twice? Good."
+  [[person.line]]
+  when = "gift now"
+  say = "{good}? I will not weigh it. That is how you know I am pleased."
+  [[person.line]]
+  when = "after gift"
+  say = "I put your name in the good book. Yes, there are two books."
+
+[[person]]
+name = "Old Karim"
+city = "aleppo"
+place = "caravanserai"
+personality = "Knows every camel by name and most guests by their snoring."
+likes = "Dates"
+
+  [[person.line]]
+  when = "first meeting"
+  say = "Karim. Old Karim, there was a young one once. Your camels eat before you do."
+  [[person.line]]
+  when = "any"
+  say = "That grey one bites. She only bites people who deserve it."
+  [[person.line]]
+  when = "any"
+  say = "Forty years I sweep this yard. The sand is winning."
+  [[person.line]]
+  when = "stranger"
+  say = "First time in {city}? Third door, not the second. The second snores."
+  [[person.line]]
+  when = "respected"
+  say = "Your usual corner is free, {name}. I told the judge to move."
+  [[person.line]]
+  when = "road dangerous"
+  say = "Camels came in nervous from the {road}. Danger {danger}. Camels do not exaggerate."
+  [[person.line]]
+  when = "road quiet"
+  say = "Sleepy camels from the {road}. That means a quiet road."
+  [[person.line]]
+  when = "bandit nearby"
+  say = "Two guests met {bandit} on the {road}. They paid for the room with a promise."
+  [[person.line]]
+  when = "you lost"
+  say = "I heard about {enemy}. Sleep. Bruises are lighter in the morning."
+  [[person.line]]
+  when = "gift now"
+  say = "{good}! One for me, the rest for the grey one. Now she will not bite you."
+  [[person.line]]
+  when = "after gift"
+  say = "The grey one looked for you, {name}. She does that for nobody."
+
+
+# ── Mosul ────────────────────────────────────────────────────────────────
+
+[[person]]
+name = "Hasan the Bridgekeeper"
+city = "mosul"
+place = "bridge"
+personality = "Solemn. Has counted everyone who ever crossed."
+likes = "Incense"
+
+  [[person.line]]
+  when = "first meeting"
+  say = "Halt. Name? I am Hasan. You are number four hundred and twelve today."
+  [[person.line]]
+  when = "any"
+  say = "The bridge is made of boats. Do not tell the camels."
+  [[person.line]]
+  when = "any"
+  say = "Yesterday a goat crossed twice. I counted it twice. Rules are rules."
+  [[person.line]]
+  when = "known"
+  say = "{name}. I no longer need to ask. I ask anyway."
+  [[person.line]]
+  when = "distrusted"
+  say = "I count you slowly, {name}. Both ways."
+  [[person.line]]
+  when = "road dangerous"
+  say = "Fewer people come in from the {road} than left for it. Danger {danger}. Be careful."
+  [[person.line]]
+  when = "road quiet"
+  say = "The {road}: everyone who left came back. I like such days."
+  [[person.line]]
+  when = "bandit nearby"
+  say = "{bandit} has not crossed my bridge. Still on the {road}, then."
+  [[person.line]]
+  when = "you won"
+  say = "You against {enemy}: one to nothing. I wrote it down."
+  [[person.line]]
+  when = "gift now"
+  say = "{good}. This is not a toll. I checked. Then it must be a gift. Thank you."
+  [[person.line]]
+  when = "after gift"
+  say = "Gifts received on this bridge: {gifts}. All from you."
+
+[[person]]
+name = "Salma the Dyer"
+city = "mosul"
+place = "souq"
+personality = "Blue hands, loud laugh, opinions on every colour."
+likes = "Silk"
+
+  [[person.line]]
+  when = "first meeting"
+  say = "I am Salma! Do not shake my hand unless you like blue."
+  [[person.line]]
+  when = "any"
+  say = "Red is for people who shout. Blue is for people who get listened to."
+  [[person.line]]
+  when = "any"
+  say = "The river was green on Monday. That was not me. Mostly."
+  [[person.line]]
+  when = "known"
+  say = "{name}! I keep a colour for you now. No, it is not brown. Fine, it is brown."
+  [[person.line]]
+  when = "respected"
+  say = "My sister asked if you are married, {name}. I said you are married to a camel."
+  [[person.line]]
+  when = "trade tip"
+  say = "Take {good} to {price_city}, they cannot make it themselves. Terrible weavers. Lovely people."
+  [[person.line]]
+  when = "price low"
+  say = "Who flooded {price_city} with {good}? {percent}% below normal! Was it you?"
+  [[person.line]]
+  when = "you bought"
+  say = "{quantity} {good}, and you did not ask me about the colour? I am wounded."
+  [[person.line]]
+  when = "you sold"
+  say = "You sold {quantity} {good} in {trade_city}! Somebody there has taste."
+  [[person.line]]
+  when = "gift now"
+  say = "{good}! It will be the bluest thing in {city} by tomorrow."
+  [[person.line]]
+  when = "after gift"
+  say = "People ask where I got it. I say: from {name}, who has almost no bad taste."

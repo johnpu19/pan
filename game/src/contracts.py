@@ -317,6 +317,8 @@ def with_lines(message, lines):
     if not lines:
         return message
     text = "\n".join(lines)
+    if isinstance(message, dict) and "speaker" in message:
+        return {**message, "news": text}  # nobody says this, so keep it apart
     if isinstance(message, dict):
         return {**message, "text": f"{text}\n{message['text']}"}
     return f"{text}\n{message}" if message else text

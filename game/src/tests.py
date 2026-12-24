@@ -33,6 +33,7 @@ from .levels import add_xp
 from .map import MAP
 from .money import format_money
 from .prices import get_pressure, move_price, percent_from_normal, price_trend, trade_total
+from .people import CONDITIONS, TIERS, load_people, talk, what_is_true
 from .player import clean_name, create_new_player, load_player, normalize_player
 from .rooms import ROOMS, get_rooms, true_rumour
 from .stolen import stolen_from, waiting_goods
@@ -1776,6 +1777,226 @@ class WebTest(unittest.TestCase):
         return response.get_data(as_text=True)
 
 
+PERSON = """
+[[person]]
+name = "Zaynab"
+city = "baghdad"
+place = "library"
+personality = "Test."
+likes = "Dates"
+"""
+ANY_LINE = '[[person.line]]\nwhen = "any"\nsay = "Hello {name}."\n'
+
+
+class PeopleTest(BanditTest):
+    def setUp(self):
+        super().setUp()
+        put_bandit(road="aleppo-damascus")
+        self.player = new_player()
+
+    def file(self, text):
+        """Use this text as people.toml."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, "people.toml")
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(text)
+        patcher = patch("src.people.PEOPLE_FILE", path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return path
+
+    def lines(self, *lines):
+        self.file(PERSON + ANY_LINE + "".join(
+            f'[[person.line]]\nwhen = "{when}"\nsay = "{say}"\n' for when, say in lines))
+
+    def said(self, times=40):
+        """Everything Zaynab says when asked many times."""
+        said = set()
+        for _ in range(times):
+            message, self.player = handle_action("Talk", self.player, "Zaynab")
+            said.add(message["text"])
+        return said
+
+
+class PeopleFileTests(PeopleTest):
+    def test_the_shipped_file(self):
+        people, problems = load_people()
+        self.assertEqual(problems, [])
+        for city in MAP:
+            self.assertEqual(len([p for p in people if p["city"] == city]), 2)
+        for person in people:
+            self.assertGreaterEqual(len(person["lines"]), 8)
+            whens = {line["when"] for line in person["lines"]}
+            self.assertLessEqual({"any", "first meeting", "gift now", "after gift"}, whens)
+            for line in person["lines"]:
+                self.assertLessEqual(len(line["say"]), 110, line["say"])
+        used = {line["when"] for p in people for line in p["lines"]}
+        self.assertEqual(used, set(CONDITIONS))
+
+    def test_every_shipped_line_can_be_filled_in(self):
+        for person in load_people()[0]:
+            for line in person["lines"]:
+                words = dict.fromkeys(CONDITIONS[line["when"]] | {"name", "city"}, "X")
+                self.assertNotIn("{", line["say"].format(**words))
+
+    def test_the_file_explains_every_condition_and_word(self):
+        with open("people.toml", encoding="utf-8") as file:
+            help_text = "".join(line for line in file if line.startswith("#"))
+        for when, words in CONDITIONS.items():
+            self.assertIn(f"#   {when} ", help_text)
+            for word in words:
+                self.assertIn("{" + word + "}", help_text)
+
+    def test_mistakes_are_explained_and_the_rest_still_works(self):
+        good = PERSON + ANY_LINE
+        for text, problem in (
+            ('[[person]\n', "cannot be read"),
+            (good.replace('"baghdad"', '"Cairo"'), "no city called Cairo"),
+            (good.replace('"library"', '"khan"'), "Baghdad has no place called khan"),
+            (good.replace('"Dates"', '"Gold"'), "Gold is not one of the goods"),
+            (good.replace('personality = "Test."', ""), "Zaynab needs a personality"),
+            (PERSON, 'needs at least one line with when = "any"'),
+            (good + good, "two people called Zaynab"),
+            ('person = "x"', "Write [[person]]"),
+        ):
+            self.file(text)
+            _, problems = load_people()
+            self.assertIn(problem, " ".join(problems))
+        for line, problem in (
+            ('when = "full moon"\nsay = "x"', "full moon"),
+            ('when = "any"\nsay = "{good}"', "{good} cannot be used"),
+            ('when = "any"\nsay = "{name.__class__}"', "cannot be used"),
+            ('when = "any"\nsay = "{name!r}"', "cannot be used"),
+            ('when = "any"\nsay = "{name"', "braces do not match"),
+            ('when = "any"', "needs say"),
+        ):
+            self.file(good + "[[person.line]]\n" + line)
+            people, problems = load_people()
+            self.assertIn(problem, " ".join(problems))
+            self.assertEqual(len(people[0]["lines"]), 1)
+
+    def test_changes_are_picked_up_without_a_restart(self):
+        path = self.file(PERSON + ANY_LINE)
+        self.assertEqual(self.said(3), {"Hello Jan."})
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(PERSON + ANY_LINE.replace("Hello", "Good evening"))
+        os.utime(path, ns=(1, 1))
+        self.assertEqual(self.said(3), {"Good evening Jan."})
+
+
+class TalkTests(PeopleTest):
+    def test_first_meeting_only_once(self):
+        self.lines(("first meeting", "Who are you?"))
+        self.assertEqual(self.said(1), {"Who are you?"})
+        self.assertEqual(self.said(), {"Hello Jan."})
+        other, _ = handle_action("Talk", create_new_player("b", "Sara"), "Zaynab")
+        self.assertEqual(other["text"], "Who are you?")
+
+    def test_standing(self):
+        self.lines(*((tier, tier) for tier in set(TIERS.values())))
+        for value, tier in ((0, "stranger"), (15, "known"), (40, "respected"),
+                            (75, "honoured"), (-20, "distrusted"), (-60, "distrusted")):
+            execute("DELETE FROM reputation")
+            execute("INSERT INTO reputation (player_id, city_id, value) "
+                    "VALUES ('a', 'baghdad', ?)", (value,))
+            self.assertEqual(self.said(), {"Hello Jan.", tier})
+
+    def test_last_trade(self):
+        self.lines(("you bought", "Bought {quantity} {good} in {trade_city}"),
+                   ("you sold", "Sold {quantity} {good} in {trade_city}"))
+        self.assertEqual(self.said(), {"Hello Jan."})
+        _, self.player = handle_action("Buy", self.player, "Dates", 4)
+        self.assertIn("Bought 4 Dates in Baghdad", self.said())
+        _, self.player = handle_action("Sell", self.player, "Dates", 3)
+        self.assertEqual(self.said(), {"Hello Jan.", "Sold 3 Dates in Baghdad"})
+
+    def test_last_fight(self):
+        self.lines(("you won", "Beat {enemy}"), ("you lost", "Lost to {enemy}"))
+        for won, text in ((True, "Beat a Mercenary"), (False, "Lost to a Mercenary")):
+            with patch("src.actions.fight", return_value=FightResult(won, enemy="Mercenary")):
+                handle_action("Fight", self.player, "Mercenary")
+            self.assertEqual(self.said(), {"Hello Jan.", text})
+        put_bandit()
+        self.meet(self.on_tigris(), won=True)
+        self.assertIn("Beat Zahir the Grey", self.said())
+
+    def test_prices_are_real(self):
+        self.lines(("price high", "{good} +{percent} {price_city}"),
+                   ("price low", "{good} -{percent} {price_city}"))
+        self.assertEqual(self.said(), {"Hello Jan."})
+        move_price("mosul", "Silk", 32)
+        move_price("aleppo", "Dates", -40)
+        self.assertEqual(self.said(), {"Hello Jan.", "Silk +8 Mosul", "Dates -10 Aleppo"})
+        self.now += 2 * DAY
+        self.assertEqual(self.said(), {"Hello Jan."})
+
+    def test_trade_tips_make_money(self):
+        for city in MAP:
+            player = new_player()
+            player["city"] = city
+            tip = what_is_true(player)["trade tip"]
+            there = next(c for c in MAP if MAP[c]["name"] == tip["price_city"])
+            self.assertIn(there, MAP[city]["connections"])
+            self.assertGreater(CITIES[there][tip["good"]]["sell"],
+                               CITIES[city][tip["good"]]["buy"])
+
+    def test_roads_and_bandits_are_real(self):
+        self.lines(("road dangerous", "{road} {danger} bad"), ("road quiet", "{road} {danger} good"),
+                   ("bandit nearby", "{bandit} towards {road_city}"))
+        self.assertEqual(self.said(), {"Hello Jan."})
+        change_danger_offset("baghdad-mosul", 1)
+        put_bandit(road="baghdad-damascus")
+        self.assertEqual(self.said(), {
+            "Hello Jan.", "Tigris road 3 bad", "Zahir the Grey towards Damascus"})
+        change_danger_offset("baghdad-mosul", -2)
+        self.assertIn("Tigris road 1 good", self.said())
+
+    def test_no_line_twice_in_a_row(self):
+        self.lines(("any", "Two"), ("any", "Three"))
+        last = None
+        for _ in range(50):
+            message, self.player = handle_action("Talk", self.player, "Zaynab")
+            self.assertNotEqual(message["text"], last)
+            last = message["text"]
+
+    def test_gifts_are_remembered_and_give_nothing_back(self):
+        self.lines(("gift now", "Thanks for {good}"), ("after gift", "{gifts} gifts"))
+        self.assertIn("no Dates", handle_action("Gift", self.player, "Zaynab")[0])
+        self.player["trade_inventory"]["Dates"] = 3
+        for _ in range(2):
+            message, self.player = handle_action("Gift", self.player, "Zaynab")
+            self.assertEqual(message["text"], "Thanks for Dates")
+        self.assertEqual(goods_owned(self.player, "Dates"), 1)
+        self.assertEqual((self.player["gold"], self.player["xp"]), (100, 0))
+        self.assertEqual([get_rep("a", city) for city in MAP], [0] * 4)
+        self.assertEqual(get_pressure("baghdad", "Dates"), 0)
+        self.assertEqual(self.said(), {"Hello Jan.", "2 gifts"})
+
+    def test_talking_changes_nothing_else(self):
+        before = normalize_player(self.player)
+        for person in load_people()[0]:
+            self.player["city"] = person["city"]
+            for _ in range(10):
+                message, self.player = handle_action("Talk", self.player, person["name"])
+                self.assertEqual(message["speaker"], person["name"])
+        self.player["city"] = before["city"]
+        self.assertEqual(self.player, before)
+        self.assertEqual(execute("SELECT COUNT(*) FROM events").fetchone()[0], 0)
+
+    def test_only_with_people_who_are_here(self):
+        for name in ("Salma the Dyer", "Nobody", None):
+            self.assertIn("Nobody by that name", handle_action("Talk", self.player, name)[0])
+            self.assertIn("Nobody by that name", handle_action("Gift", self.player, name)[0])
+        self.assertIn("while traveling", handle_action("Talk", self.on_tigris(), "Yusuf Half-Cup")[0])
+
+    def test_deleting_a_character_makes_them_a_stranger(self):
+        self.lines(("first meeting", "Who are you?"))
+        self.said()
+        delete_save("a")
+        self.assertEqual(talk(self.player, "Zaynab")["text"], "Who are you?")
+
+
 class CityArtTests(unittest.TestCase):
     def test_places_never_cover_each_other(self):
         for city in MAP:
@@ -2006,6 +2227,48 @@ class PageTests(WebTest):
                 html = self.page(f"/city?place={place}")
                 self.assertEqual(html.count('class="place open"'), 1)
                 self.assertEqual(html.count("place-panel\">"), 1)
+
+    def test_talking_on_the_page(self):
+        def post(action, name):
+            response = self.client.post("/action", data={
+                "action": action, "item_name": name, "return_to": "city", "place": "coffee"})
+            self.assertEqual(response.headers["Location"], "/city?place=coffee")
+            return self.page("/city?place=coffee")
+
+        html = self.page("/city?place=coffee")
+        self.assertIn("Yusuf Half-Cup", html)
+        self.assertNotIn("Maryam", html)
+        self.assertNotIn('value="Gift"', html)
+        self.assertNotIn("<blockquote", html)
+        html = post("Talk", "Yusuf Half-Cup")
+        self.assertEqual(html.count("The cup is half full"), 1)  # beside him, not on top
+        self.assertNotIn('<div class="message">', html)
+        self.assertNotIn("<blockquote", self.page("/city?place=coffee"))
+
+        self.change(lambda player: player["trade_inventory"].update(Dates=1))
+        self.assertIn("Give 1 Dates", self.page("/city?place=coffee"))
+        self.assertIn("I will have to fill your cup", post("Gift", "Yusuf Half-Cup"))
+
+    def test_other_news_is_not_put_in_someones_mouth(self):
+        with transaction(self.database):
+            offer = board("baghdad")[1]
+        self.client.post("/action", data={"action": "TakeContract", "item_name": offer["offer_id"]})
+        self.change(lambda player: execute("UPDATE contracts SET deadline = 1"))
+        self.client.post("/action", data={
+            "action": "Talk", "item_name": "Yusuf Half-Cup", "return_to": "city", "place": "coffee"})
+        html = self.page("/city?place=coffee")
+        self.assertIn("A contract ran out", html[html.index('<div class="message">'):][:200])
+        self.assertNotIn("ran out", html[html.index("<blockquote"):])
+
+    def test_a_broken_people_file_is_explained_on_the_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "people.toml")
+            with open(path, "w") as file:
+                file.write("[[person]\n")
+            with patch("src.people.PEOPLE_FILE", path):
+                html = self.page("/city?place=coffee")
+        self.assertIn("Something in people.toml needs fixing", html)
+        self.assertIn("Notice board", html)
 
     def test_unknown_places_just_show_the_map(self):
         for path in ("/city?place=palace", "/city?place="):

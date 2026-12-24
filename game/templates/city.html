@@ -15,6 +15,12 @@
 
 <div class="city-page" style="--accent: {{ city.accent }}">
     <h1>{{ MAP[player.city].name }}</h1>
+    {% if people_problems %}
+        <div class="section">
+            <strong>Something in people.toml needs fixing:</strong>
+            <ul>{% for problem in people_problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+        </div>
+    {% endif %}
     <div class="city-columns">
     <svg class="city-map" viewBox="0 0 640 520" role="group" aria-label="Map of {{ MAP[player.city].name }} seen from above"
         style="background: {{ city.land }}">
@@ -128,6 +134,22 @@
         </form>
         <p><a href="{{ url_for('world') }}">Back to the world map</a></p>
     {% endif %}
+
+    {% for person in people %}
+        <div class="person">
+            {{ form_start() }}
+                <input type="hidden" name="item_name" value="{{ person.name }}">
+                <div class="row">
+                    <span><strong>{{ person.name }}</strong><br>{{ person.personality }}</span>
+                    <button type="submit" name="action" value="Talk">Talk</button>
+                    {% if person.can_give %}
+                        <button type="submit" name="action" value="Gift">Give 1 {{ person.likes }}</button>
+                    {% endif %}
+                </div>
+            </form>
+            {% if message.speaker == person.name %}<blockquote aria-live="polite">“{{ message.text }}”</blockquote>{% endif %}
+        </div>
+    {% endfor %}
     </section>
     </div>
 </div>

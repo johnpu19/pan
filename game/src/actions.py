@@ -38,6 +38,7 @@ from .inventory_service import (
 from .levels import add_xp
 from .map import MAP
 from .money import format_money
+from .people import give_gift, talk
 from .player import normalize_player
 from .prices import move_price, percent_from_normal, trade_total
 from .stolen import pick_up_goods
@@ -57,6 +58,8 @@ CITY_ONLY_ACTIONS = {
     "BuyMax": "trade",
     "Sell": "trade",
     "SellAll": "trade",
+    "Talk": "talk to people in the city",
+    "Gift": "give gifts",
     "TakeContract": "take a contract",
     "HandOver": "hand over goods",
     "PickUp": "pick up goods",
@@ -334,6 +337,10 @@ def _perform(action, player, item_name, quantity, destination):
     if action == "Continue Travel":
         return continue_travel(player)
 
+    if action == "Talk":
+        return talk(player, item_name)
+    if action == "Gift":
+        return give_gift(player, item_name)
     if action == "TakeContract":
         return take_contract(player, item_name)
     if action == "HandOver":

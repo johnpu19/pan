@@ -75,6 +75,16 @@ def _newest_events(column, value, limit):
     ]
 
 
+def last_event(player_id, kind):
+    """The player's latest event of this kind, or None."""
+    row = execute(
+        "SELECT city_id, data FROM events WHERE player_id = ? AND kind = ? "
+        "ORDER BY id DESC LIMIT 1",
+        (player_id, kind),
+    ).fetchone()
+    return {"city_id": row[0], "data": json.loads(row[1])} if row else None
+
+
 def rep_tier(value):
     for minimum, tier in TIERS:
         if value >= minimum:

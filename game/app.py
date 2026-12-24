@@ -49,6 +49,7 @@ from src.items import ITEM_TEMPLATES
 from src.levels import ESCORT_LEVEL, MAX_LEVEL, max_camels, xp_needed
 from src.map import MAP
 from src.money import format_money
+from src.people import file_problems, people_at
 from src.player import (
     MAX_NAME_LENGTH,
     clean_name,
@@ -346,6 +347,8 @@ def city():
     return render_page(
         "city",
         place=lambda player: place,
+        people=lambda player: people_at(player, place),
+        people_problems=lambda player: file_problems(),
         city=lambda player: city_map(player["city"]),
         special=lambda player: {
             "name": place_name(player["city"], "special"),

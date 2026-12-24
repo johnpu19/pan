@@ -298,7 +298,8 @@
 
         {% include "_contracts.html" %}
 
-        <h4>Notice board</h4>
+        <details class="fold" id="fold-board">
+        <summary>Notice board ({{ notice_board | length }} offer{{ "s" if notice_board | length != 1 }})</summary>
         {% for offer in notice_board %}
             <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
                 <input type="hidden" name="return_to" value="world">
@@ -310,15 +311,18 @@
         {% else %}
             <p>Nothing new right now.</p>
         {% endfor %}
+        </details>
 
         {% if not player.travel.encounter %}
-            <h4>Fight</h4>
+            <details class="fold" id="fold-fight">
+            <summary>Fight</summary>
             <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
                 <input type="hidden" name="return_to" value="world">
                 <input type="hidden" name="action" value="Fight">
                 {{ select("item_name", [("", "Random enemy")] + enemies) }}
                 <button type="submit">Fight!</button>
             </form>
+            </details>
         {% endif %}
 
         <h4>Rest and healing</h4>
@@ -329,6 +333,17 @@
         </form>
     {% endif %}
 </aside>
+<script>
+    // Folded sections stay as you left them, also after an action reloads the page.
+    document.querySelectorAll("details.fold").forEach(function (section) {
+        try {
+            section.open = localStorage.getItem(section.id) === "open";
+            section.addEventListener("toggle", function () {
+                localStorage.setItem(section.id, section.open ? "open" : "closed");
+            });
+        } catch (error) { /* no storage: the sections just start closed */ }
+    });
+</script>
 </div>
 
 {% endblock %}

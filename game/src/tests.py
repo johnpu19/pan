@@ -2080,6 +2080,25 @@ class StartScreenTests(WebTest):
         self.assertIn("Contract done: bring", self.page("/"))
         self.page("/caravan")
 
+    def test_board_and_fight_are_folded_but_contracts_are_not(self):
+        def folded(html, name):
+            start = html.index(f'<details class="fold" id="fold-{name}">')
+            return html[start:html.index("</details>", start)]
+
+        with transaction(self.database):
+            put_bandit()
+            offer = board("baghdad")[1]
+        html = self.page("/")
+        self.assertIn("<summary>Notice board (4 offers)</summary>", html)
+        self.assertEqual(folded(html, "board").count('name="item_name"'), 4)
+        self.assertIn('value="Fight"', folded(html, "fight"))
+        self.assertNotIn('value="Rest"', folded(html, "fight"))
+
+        self.post("TakeContract", offer["offer_id"])
+        html = self.page("/")
+        self.assertIn("Notice board (3 offers)", html)
+        self.assertLess(html.index("Your contracts 1/3"), html.index('id="fold-board"'))
+
     def test_an_ended_contract_is_told_when_the_page_opens(self):
         with transaction(self.database):
             offer = board("baghdad")[1]

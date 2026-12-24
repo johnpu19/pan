@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="journal">
+    <h1>The journal of {{ player.name }}</h1>
+    {% for entry in journal.entries %}
+        <article id="entry-{{ entry.id }}">
+            <h2>{{ entry.title }}</h2>
+            <small>{{ entry.date }}</small>
+            <p>{{ entry.text }}</p>
+            {% if entry.note %}<blockquote>{{ entry.note }}</blockquote>{% endif %}
+            <details>
+                <summary>{{ "Change note" if entry.note else "Add a note" }}</summary>
+                <form method="post" action="{{ url_for('journal_note') }}">
+                    <input type="hidden" name="entry" value="{{ entry.id }}">
+                    <input type="hidden" name="page" value="{{ journal.page }}">
+                    <textarea name="note" rows="3" maxlength="{{ MAX_NOTE_LENGTH }}" aria-label="Your note on {{ entry.title }}">{{ entry.note }}</textarea>
+                    <button type="submit">Save note</button>
+                </form>
+            </details>
+        </article>
+    {% else %}
+        <p>The pages are still empty. Trade, fight or travel, and the story begins.</p>
+    {% endfor %}
+    {% if journal.pages > 1 %}
+        <p>
+            {% if journal.page > 1 %}<a href="{{ url_for('journal', page=journal.page - 1) }}">← Newer</a>{% endif %}
+            Page {{ journal.page }} of {{ journal.pages }}
+            {% if journal.page < journal.pages %}<a href="{{ url_for('journal', page=journal.page + 1) }}">Older →</a>{% endif %}
+        </p>
+    {% endif %}
+</div>
+{% endblock %}

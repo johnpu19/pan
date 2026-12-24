@@ -28,6 +28,8 @@ from src.activities import (
     haggle_chance,
 )
 from src.bandits import living_bandits
+from src.camp_art import night_scene
+from src.campfire import MIN_ROAD_DAYS, can_camp, load_scenes
 from src.caravan import (
     CAMEL_BUY_PRICE,
     CAMEL_SELL_PRICE,
@@ -58,6 +60,7 @@ from src.encounters import flee_chance
 from src.enemies import CITY_ENEMIES
 from src.inventory_service import loot
 from src.items import ITEM_TEMPLATES, SHARP_DAMAGE, SHARP_FIGHTS
+from src.journal import MAX_NOTE_LENGTH, journal_page, write_note
 from src.levels import ESCORT_LEVEL, MAX_LEVEL, max_camels, xp_needed
 from src.map import MAP
 from src.money import format_money
@@ -92,7 +95,7 @@ from src.utils import (
 from src.warehouse import WAREHOUSE_CAPACITY, WAREHOUSE_COST, warehouse_goods
 from src.world import get_rep, recent_events, recent_road_events, rep_tier, road_id
 
-PAGES = ("character", "world", "city", "caravan")
+PAGES = ("character", "world", "city", "caravan", "camp")
 
 SPECIAL_TEXTS = {
     "baghdad": "Scholars, copyists and quiet. The right place to learn something.",
@@ -328,6 +331,7 @@ def world():
         road_dangers=lambda player: all_road_dangers(),
         inns=lambda player: inns_on_map(player["id"]),
         inn_panel=inn_panel,
+        can_camp=can_camp,
         bandits=lambda player: {b["road_id"]: b for b in living_bandits()},
         road_name=lambda player: road_name,
         my_contracts=my_contracts,
@@ -355,6 +359,41 @@ def caravan():
         pack_free_space=pack_free_space,
         warehouse=lambda player: describe_goods(warehouse_goods(player["id"])),
     )
+
+
+@app.route("/camp")
+def camp():
+    """One night by the fire, see campfire.py."""
+    return render_page(
+        "camp",
+        night=lambda player: night_scene((player["travel"]["camp"] or {}).get("kind")),
+        scene_problems=lambda player: load_scenes()[1],
+        MIN_ROAD_DAYS=lambda player: MIN_ROAD_DAYS,
+    )
+
+
+@app.route("/journal")
+def journal():
+    page = request.args.get("page", 1, type=int)
+    return render_page(
+        "journal",
+        journal=lambda player: journal_page(player, page),
+        MAX_NOTE_LENGTH=lambda player: MAX_NOTE_LENGTH,
+    )
+
+
+@app.route("/journal/note", methods=["POST"])
+@in_transaction
+def journal_note():
+    save = get_player()
+    if save is None:
+        return redirect(url_for("start"))
+
+    entry = request.form.get("entry", type=int)
+    page = request.form.get("page", 1, type=int)
+    if not write_note(save[0]["id"], entry, request.form.get("note", "")):
+        return redirect(url_for("journal"))
+    return redirect(url_for("journal", page=page, _anchor=f"entry-{entry}"))
 
 
 @app.route("/city")

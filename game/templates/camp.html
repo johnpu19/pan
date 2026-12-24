@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+{% set camp = player.travel.camp %}
+{% if scene_problems %}
+    <div class="section">
+        <strong>Something in campfire.toml needs fixing:</strong>
+        <ul>{% for problem in scene_problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+    </div>
+{% endif %}
+{% if not camp %}
+    <div class="section">
+        <h2>No fire tonight</h2>
+        <p>On roads of {{ MIN_ROAD_DAYS }} days or more you can stop for one night, if you like.</p>
+        <p><a href="{{ url_for('world') }}">Back to the world map</a></p>
+    </div>
+{% else %}
+<div class="city-columns" style="--accent: #a3551f">
+    <svg class="city-map" viewBox="0 0 640 420" role="img" aria-label="A small campfire between the dunes, under a sky full of stars">
+        {{ night | safe }}
+    </svg>
+    <section class="panel place-panel">
+        <h2>{{ camp.title }}</h2>
+        <p>{{ camp.text }}</p>
+        {% if camp.result is none %}
+            <form method="post" action="{{ url_for('action') }}" class="camp-choices">
+                <input type="hidden" name="return_to" value="camp">
+                <input type="hidden" name="action" value="CampChoice">
+                {% for choice in camp.choices %}
+                    <button type="submit" name="item_name" value="{{ loop.index0 }}">{{ choice.say }}</button>
+                {% endfor %}
+            </form>
+        {% else %}
+            {% for line in camp.result.split("\n") if line %}<p>{{ line }}</p>{% endfor %}
+        {% endif %}
+        <form method="post" action="{{ url_for('action') }}">
+            <input type="hidden" name="return_to" value="world">
+            <button type="submit" name="action" value="Continue Travel">Travel on</button>
+        </form>
+    </section>
+</div>
+{% endif %}
+{% endblock %}

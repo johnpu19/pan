@@ -26,6 +26,8 @@ DEFAULT_TRAVEL = {
     "inn_rested": False,  # one free rest per journey, see caravanserai.py
     "inn_hosted": False,
     "hunted": False,  # one hunt per journey, see encounters.py
+    "camped": False,  # one campfire per journey, see campfire.py
+    "camp": None,  # tonight's scene, until the player travels on
     "encounter": None,  # {"enemy", "toll"} and for named bandits "bandit", "name", "trait"
 }
 
@@ -53,6 +55,7 @@ DEFAULT_PLAYER = {
     "level": 1,
     "xp": 0,
     "trade_xp": 0,
+    "campfires_seen": [],  # titles from campfire.toml, oldest first
     "paid": {},  # average dirhams paid per unit of each good, see caravan.py
     "swift_journey": False,  # the next journey is a day shorter, see rooms.py
     "visit_trade_rep": 0,  # standing earned by trading since arriving here

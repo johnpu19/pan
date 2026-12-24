@@ -12,6 +12,7 @@ from .activities import (
     sharpen,
     visit_hammam,
 )
+from .campfire import choose, leave_camp, make_camp
 from .caravan import (
     add_goods,
     buy_camel,
@@ -368,7 +369,12 @@ def _perform(action, player, item_name, quantity, destination):
     if action == "Travel With Escort":
         return start_travel(player, destination, escort=True)
     if action == "Continue Travel":
+        leave_camp(player)
         return continue_travel(player)
+    if action == "MakeCamp":
+        return make_camp(player)
+    if action == "CampChoice":
+        return choose(player, item_name)
 
     if action == "Talk":
         return talk(player, item_name)

@@ -258,6 +258,64 @@
             font-style: italic;
         }
 
+        .camp-choices button {
+            display: block;
+            width: 100%;
+            margin-bottom: 8px;
+            text-align: left;
+        }
+
+        .flames {
+            transform-origin: 0 0;
+            animation: flicker 3s ease-in-out infinite alternate;
+        }
+
+        @keyframes flicker {
+            0%, 100% { transform: scale(1, 1); }
+            40% { transform: scale(0.96, 1.05); }
+            70% { transform: scale(1.03, 0.97); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .flames { animation: none; }
+        }
+
+        .journal {
+            max-width: 680px;
+        }
+
+        .journal article {
+            padding: 14px 0;
+            border-bottom: 1px solid #c9b88c;
+            line-height: 1.6;
+        }
+
+        .journal h2 {
+            margin: 0;
+            font-size: 20px;
+        }
+
+        .journal blockquote {
+            margin: 10px 0;
+            padding-left: 12px;
+            border-left: 3px solid #b89f5d;
+            font-style: italic;
+            white-space: pre-line;
+            overflow-wrap: anywhere;
+        }
+
+        .journal textarea {
+            display: block;
+            width: 100%;
+            box-sizing: border-box;
+            margin: 8px 0;
+            font: inherit;
+        }
+
+        .journal summary {
+            cursor: pointer;
+        }
+
         .scroll {
             overflow-x: auto;
         }
@@ -376,7 +434,8 @@
 
             .nav a {
                 flex: 1 0 auto;
-                padding: 12px 10px;
+                padding: 12px 6px;
+                font-size: 13px;
                 text-align: center;
             }
 
@@ -482,6 +541,7 @@ Renders a <select> that restores the last submitted value from last_form.
         <a href="{{ url_for('character') }}" class="{% if active_page == 'character' %}active{% endif %}">Character</a>
         <a href="{{ url_for('city') }}"      class="{% if active_page == 'city'      %}active{% endif %}">City</a>
         <a href="{{ url_for('caravan') }}"   class="{% if active_page == 'caravan'   %}active{% endif %}">Caravan</a>
+        <a href="{{ url_for('journal') }}"   class="{% if active_page == 'journal'   %}active{% endif %}">Journal</a>
         <a href="{{ url_for('start') }}">Characters</a>
     </div>
 

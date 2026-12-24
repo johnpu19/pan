@@ -1,0 +1,45 @@
+{# The caravan at a glance: camels in a row and cargo as filling bars. #}
+
+{% set GOOD_COLOURS = {
+    "Spices": "#c0392b",
+    "Silk": "#7a4f9a",
+    "Dates": "#8a5a2b",
+    "Carpets": "#2f6f73",
+    "Incense": "#d4a017",
+} %}
+
+{% macro cargo_bar(label, goods, capacity) %}
+    {% set total = goods.values() | sum %}
+    {% set scale = [capacity, total, 1] | max %}
+    <div class="cargo">
+        <div class="cargo-label">{{ label }}: <strong>{{ total }} / {{ capacity }}</strong></div>
+        <div class="cargo-bar" role="img" aria-label="{{ label }} {{ total }} of {{ capacity }}">
+            {% for good, qty in goods.items() if qty > 0 %}
+                <span class="cargo-piece" style="width: {{ (qty / scale * 100) | round(1) }}%; background: {{ GOOD_COLOURS.get(good, '#888') }}"
+                    title="{{ good }} {{ qty }}"></span>
+            {% endfor %}
+        </div>
+        <div class="cargo-legend">
+            {% for good, qty in goods.items() if qty > 0 %}
+                <span><i style="background: {{ GOOD_COLOURS.get(good, '#888') }}"></i>{{ good }} {{ qty }}</span>
+            {% else %}
+                <span>Empty</span>
+            {% endfor %}
+        </div>
+    </div>
+{% endmacro %}
+
+{% macro caravan_display(player, max_camels, pack_capacity, caravan_capacity) %}
+    <div class="caravan-display">
+        <div class="camels" title="{{ player.caravan.camels }} of {{ max_camels }} camels">
+            {% for n in range([player.caravan.camels, max_camels] | max) %}
+                <span class="camel {% if n < player.caravan.camels %}owned{% else %}spare{% endif %}">🐪</span>
+            {% endfor %}
+            <span class="camel-count">{{ player.caravan.camels }} of {{ max_camels }} camels</span>
+        </div>
+        {{ cargo_bar("Pack", player.trade_inventory, pack_capacity) }}
+        {% if caravan_capacity %}
+            {{ cargo_bar("Camels", player.caravan.cargo, caravan_capacity) }}
+        {% endif %}
+    </div>
+{% endmacro %}

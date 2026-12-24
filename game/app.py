@@ -1,231 +1,233 @@
+import os
+import uuid
+from functools import wraps
+
 from flask import Flask, render_template, request, session, redirect, url_for
 
-from src.player import create_new_player
-from src.items import ITEM_TEMPLATES, create_item_instance
-from src.actions import handle_action
-from src.data import CITIES
-from src.utils import compute_total_stats, get_trade_bonus
-from src.map import MAP
-from src.travel import get_available_destinations
-
+from src.actions import (
+    MAX_TRADE_REP_PER_VISIT,
+    TRAINABLE_SKILLS,
+    UNITS_PER_REP,
+    handle_action,
+    healer_cost,
+    rest_cost,
+    training_cost,
+)
 from src.caravan import (
     CAMEL_BUY_PRICE,
     CAMEL_SELL_PRICE,
     CAMEL_CAPACITY,
+    PACK_CAPACITY,
     caravan_capacity,
     caravan_cargo_total,
     caravan_free_space,
+    pack_free_space,
+    pack_total,
 )
+from src.data import SPECIALTIES
+from src.encounters import flee_chance
+from src.enemies import CITY_ENEMIES
+from src.items import ITEM_TEMPLATES
+from src.levels import ESCORT_LEVEL, MAX_LEVEL, max_camels, xp_needed
+from src.map import MAP
+from src.money import format_money
+from src.player import create_new_player, load_player
+from src.roads import all_road_dangers
+from src.storage import (
+    clear_message,
+    delete_save,
+    load_secret_key,
+    transaction,
+    write_save,
+)
+from src.travel import escort_cost, get_available_destinations
+from src.utils import compute_total_stats, get_market, get_trade_bonus
+from src.world import get_rep, recent_events, recent_road_events, rep_tier, road_id
+
+PAGES = ("character", "world", "market", "caravan")
 
 app = Flask(__name__)
-app.secret_key = "sultan-secret-key"
+os.makedirs(app.instance_path, exist_ok=True)
+app.secret_key = load_secret_key(app.instance_path)
+app.config["DATABASE"] = os.path.join(app.instance_path, "game.db")
+app.jinja_env.filters["money"] = format_money
+
+SLOT_EMOJI = {"weapon": "⚔️", "head": "🪖", "chest": "🧥", "ring": "💍"}
 
 
-DEFAULT_TRAVEL = {
-    "active": False,
-    "from": None,
-    "to": None,
-    "progress": 0,
-    "distance": 0,
-    "danger": 0,
-    "route_name": None,
-}
+@app.template_global()
+def item_icon(template):
+    """The item's picture if the file exists, otherwise an emoji for its slot."""
+    icon = template.get("icon")
+    if icon and os.path.isfile(os.path.join(app.static_folder, icon)):
+        return {"src": url_for("static", filename=icon)}
+    return {"emoji": SLOT_EMOJI.get(template.get("equip_slot"), "📦")}
 
 
-def normalize_player(player):
-    """
-    Keeps old saves compatible with the newer map/travel system.
-    Internal city IDs are lowercase: baghdad, damascus, aleppo, mosul.
-    """
+def in_transaction(view):
+    """Run a whole page view or action as one database transaction."""
 
-    player["city"] = player.get("city", "baghdad").lower()
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        with transaction(app.config["DATABASE"]):
+            return view(*args, **kwargs)
 
-    if player["city"] not in MAP:
-        player["city"] = "baghdad"
-
-    if "travel" not in player:
-        player["travel"] = DEFAULT_TRAVEL.copy()
-
-    if "base_stats" not in player:
-        player["base_stats"] = {
-            "strength": player.get("strength", 5),
-            "agility": 5,
-            "vitality": 5,
-            "intellect": player.get("intellect", 5),
-            "luck": 3,
-        }
-
-    if "current_health" not in player:
-        player["current_health"] = 50 + player["base_stats"].get("vitality", 5) * 10
-
-    if "trade_xp" not in player:
-        player["trade_xp"] = 0
-
-    if "trade_inventory" not in player:
-        player["trade_inventory"] = {
-            "Spices": 0,
-            "Silk": 0,
-            "Dates": 0,
-            "Carpets": 0,
-            "Incense": 0,
-        }
-
-    if "owned_items" not in player:
-        player["owned_items"] = {}
-
-    if "inventory_ids" not in player:
-        player["inventory_ids"] = []
-
-    if "equipment" not in player:
-        player["equipment"] = {
-            "weapon": None,
-            "head": None,
-            "chest": None,
-            "ring_1": None,
-            "ring_2": None,
-        }
-
-    if "caravan" not in player:
-        player["caravan"] = {
-            "camels": 0,
-            "cargo": {},
-        }
-
-    return player
+    return wrapper
 
 
 def get_player():
-    if "player" not in session:
-        session["player"] = create_new_player("Traveler")
+    """Returns (player, message waiting to be shown)."""
+    save_id = session.get("save_id")
+    save = load_player(save_id) if save_id else None
 
-    player = normalize_player(session["player"])
-    session["player"] = player
-    return player
+    if save is None:
+        session["save_id"] = uuid.uuid4().hex
+        player = create_new_player(session["save_id"])
+        write_save(session["save_id"], player)
+        return player, None
 
-
-def get_market(city_id):
-    """
-    Bridge between lowercase map IDs and older CITIES keys like 'Baghdad'.
-    """
-
-    possible_keys = [
-        city_id,
-        city_id.title(),
-        MAP.get(city_id, {}).get("name"),
-    ]
-
-    for key in possible_keys:
-        if key in CITIES:
-            return CITIES[key]
-
-    return {}
+    return save
 
 
-def _render_context(player, page=None):
-    city = player["city"]
-    market = get_market(city)
+def city_strip(player, standing, available_destinations):
+    """The one line under the tabs: where you are and what is going on."""
+    travel = player["travel"]
 
-    message = session.pop("message", None)
-    total_stats = compute_total_stats(player)
-    trade_bonus = get_trade_bonus(player)
+    if travel["active"]:
+        latest = recent_road_events(road_id(travel["from"], travel["to"]), limit=1)
+        return {
+            "place": travel["route_name"],
+            "detail": (
+                f"to {MAP[travel['to']]['name']}, day {travel['progress']} "
+                f"of {travel['distance']}, danger {travel['danger']}"
+            ),
+            "gossip": latest[0]["summary"] if latest else "The road is quiet.",
+            "roads": [],
+        }
 
+    latest = recent_events(player["city"], limit=1)
+    return {
+        "place": MAP[player["city"]]["name"],
+        "detail": f"{rep_tier(standing)} ({standing})",
+        "gossip": latest[0]["summary"] if latest else "Nothing worth telling yet.",
+        "roads": [
+            (MAP[city_id]["name"], route["danger"], route["danger_offset"])
+            for city_id, route in available_destinations.items()
+        ],
+    }
+
+
+@in_transaction
+def render_page(page, **extra):
+    player, message = get_player()
+    if message:
+        clear_message(session["save_id"])
+
+    standing = get_rep(player["id"], player["city"])
     available_destinations = {}
     if not player["travel"]["active"]:
         available_destinations = get_available_destinations(player)
 
-    last_form = session.get("last_form", {}).get(page, {}) if page else {}
-
-    return dict(
+    return render_template(
+        f"{page}.html",
+        active_page=page,
         player=player,
-        city=city,
-        market=market,
-        CITIES=CITIES,
-        MAP=MAP,
         message=message,
+        MAP=MAP,
+        SPECIALTIES=SPECIALTIES,
         ITEM_TEMPLATES=ITEM_TEMPLATES,
-        total_stats=total_stats,
-        trade_bonus=trade_bonus,
+        total_stats=compute_total_stats(player),
+        standing=standing,
+        strip=city_strip(player, standing, available_destinations),
+        standing_tier=rep_tier(standing),
+        trade_bonus=get_trade_bonus(player),
         available_destinations=available_destinations,
-        last_form=last_form,
+        last_form=session.get("last_form", {}).get(page, {}),
+        xp_needed=xp_needed(player["level"]),
+        MAX_LEVEL=MAX_LEVEL,
+        flee_chance=flee_chance(player),
+        pack_total=pack_total(player),
+        PACK_CAPACITY=PACK_CAPACITY,
+        caravan_capacity=caravan_capacity(player),
+        caravan_cargo_total=caravan_cargo_total(player),
+        max_camels=max_camels(player),
+        **{name: make(player) for name, make in extra.items()},
     )
-
-
-@app.route("/")
-def index():
-    return redirect(url_for("character"))
 
 
 @app.route("/character")
 def character():
-    player = get_player()
-    ctx = _render_context(player, "character")
-    return render_template("character.html", active_page="character", **ctx)
+    return render_page("character")
 
 
+@app.route("/")
 @app.route("/world")
 def world():
-    player = get_player()
-    ctx = _render_context(player, "world")
-    return render_template("world.html", active_page="world", **ctx)
+    """The home screen: the map, with the current city's main actions beside it."""
+    return render_page(
+        "world",
+        can_hire_escort=lambda player: player["level"] >= ESCORT_LEVEL,
+        escort_cost=lambda player: escort_cost,
+        market=get_market,
+        rest_cost=rest_cost,
+        healer_cost=healer_cost,
+        road_dangers=lambda player: all_road_dangers(),
+        enemies=lambda player: CITY_ENEMIES,
+    )
 
 
 @app.route("/caravan")
 def caravan():
-    player = get_player()
-    ctx = _render_context(player, "caravan")
-    ctx["CAMEL_BUY_PRICE"] = CAMEL_BUY_PRICE
-    ctx["CAMEL_SELL_PRICE"] = CAMEL_SELL_PRICE
-    ctx["CAMEL_CAPACITY"] = CAMEL_CAPACITY
-    ctx["caravan_capacity"] = caravan_capacity(player)
-    ctx["caravan_cargo_total"] = caravan_cargo_total(player)
-    ctx["caravan_free_space"] = caravan_free_space(player)
-    return render_template("caravan.html", active_page="caravan", **ctx)
+    return render_page(
+        "caravan",
+        CAMEL_BUY_PRICE=lambda player: CAMEL_BUY_PRICE,
+        CAMEL_SELL_PRICE=lambda player: CAMEL_SELL_PRICE,
+        CAMEL_CAPACITY=lambda player: CAMEL_CAPACITY,
+        caravan_free_space=caravan_free_space,
+        pack_free_space=pack_free_space,
+    )
 
 
 @app.route("/market")
 def market():
-    player = get_player()
-    ctx = _render_context(player, "market")
-    return render_template("market.html", active_page="market", **ctx)
+    return render_page(
+        "market",
+        events=lambda player: recent_events(player["city"]),
+        market=get_market,
+        enemies=lambda player: CITY_ENEMIES,
+        UNITS_PER_REP=lambda player: UNITS_PER_REP,
+        MAX_TRADE_REP_PER_VISIT=lambda player: MAX_TRADE_REP_PER_VISIT,
+        rest_cost=rest_cost,
+        healer_cost=healer_cost,
+        training_options=lambda player: [
+            (skill, f"{skill.title()} ({format_money(training_cost(player, skill))})")
+            for skill in TRAINABLE_SKILLS
+        ],
+    )
 
 
 @app.route("/action", methods=["POST"])
+@in_transaction
 def action():
-    player_data = get_player()
+    player, _ = get_player()
 
-    action_name = request.form.get("action")
-    item_name = request.form.get("item") or request.form.get("item_name")
-    destination = request.form.get("destination")
-    return_to = request.form.get("return_to", "character")
+    return_to = request.form.get("return_to")
+    if return_to not in PAGES:
+        return_to = "world"
 
     try:
-        quantity = int(request.form.get("quantity", 1))
-        if quantity < 1:
-            quantity = 1
-    except (TypeError, ValueError):
+        quantity = max(1, int(request.form.get("quantity", 1)))
+    except ValueError:
         quantity = 1
 
-    result = handle_action(
-        action_name,
-        player_data,
-        item_name=item_name,
+    message, player = handle_action(
+        request.form.get("action"),
+        player,
+        item_name=request.form.get("item_name"),
         quantity=quantity,
-        destination=destination,
+        destination=request.form.get("destination"),
     )
-
-    # Supports both styles:
-    # return message
-    # return message, player
-    if isinstance(result, tuple):
-        message, updated_player = result
-    else:
-        message = result
-        updated_player = player_data
-
-    updated_player = normalize_player(updated_player)
-
-    session["player"] = updated_player
-    session["message"] = message
+    write_save(session["save_id"], player, message)
 
     # Save all submitted form values so the page can restore dropdowns on reload.
     # Excludes internal fields that are not user-facing choices.
@@ -237,34 +239,17 @@ def action():
     }
     session["last_form"] = last_form
 
-    pages = {
-        "character": "character",
-        "world": "world",
-        "market": "market",
-        "caravan": "caravan",
-    }
-    return redirect(url_for(pages.get(return_to, "character")))
+    return redirect(url_for(return_to))
 
 
 @app.route("/reset")
+@in_transaction
 def reset():
+    if "save_id" in session:
+        delete_save(session["save_id"])
     session.clear()
-    return redirect(url_for("character"))
-
-
-@app.route("/give_item")
-def give_item():
-    player = get_player()
-
-    item = create_item_instance("iron_scimitar")
-
-    player["owned_items"][item["instance_id"]] = item
-    player["inventory_ids"].append(item["instance_id"])
-
-    session["player"] = normalize_player(player)
-
-    return redirect(url_for("character"))
+    return redirect(url_for("world"))
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")

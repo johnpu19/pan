@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block content %}
 
-<div class="panel">
+<div class="home">
+<div class="panel map-panel">
     <h2>Map & Travel</h2>
 
     <!--
@@ -19,6 +20,9 @@
     "mosul": (420, 75)
     } %}
     
+    {# Sand for quiet roads, red for deadly ones. Labels give the number too. #}
+    {% set danger_colours = {1: "#b89f5d", 2: "#c9a24a", 3: "#c97a2a", 4: "#b04a24", 5: "#8b1a1a"} %}
+
     {% if player.travel.active %}
     {% set from_xy = city_coords[player.travel.from] %}
     {% set to_xy = city_coords[player.travel.to] %}
@@ -52,8 +56,11 @@
         <line x1="{{ ax }}" y1="{{ ay }}" x2="{{ bx }}" y2="{{ by }}" stroke="#8b6914" stroke-width="3"
             stroke-dasharray="6,4" />
         {% else %}
-        <line x1="{{ ax }}" y1="{{ ay }}" x2="{{ bx }}" y2="{{ by }}" stroke="#b89f5d" stroke-width="2"
-            stroke-dasharray="5,5" opacity="0.7" />
+        {% set road_danger = road_dangers[pair][0] %}
+        <line x1="{{ ax }}" y1="{{ ay }}" x2="{{ bx }}" y2="{{ by }}" stroke="{{ danger_colours[road_danger] }}"
+            stroke-width="{{ 1 + road_danger * 0.5 }}" stroke-dasharray="5,5" opacity="0.8">
+            <title>Danger {{ road_danger }}</title>
+        </line>
         {% endif %}
         {% set _ = drawn.append(pair) %}
         {% endif %}
@@ -113,7 +120,7 @@
             {% set route = available_destinations[city_id] %}
             {% set info_y = cy + 44 if cy < 160 else cy - 36 %} <text x="{{ cx }}" y="{{ info_y }}" text-anchor="middle"
                 font-size="9" font-family="Georgia,serif" fill="#7a5c20" style="pointer-events:none; user-select:none">
-                {{ route.distance }}d · danger {{ route.danger }}
+                {{ route.distance }}d · danger {{ route.danger }}{{ offset_label(route.danger_offset) }}
                 </text>
                 {% endif %}
                 {% endfor %}
@@ -162,13 +169,20 @@
             <p>Route: {{ player.travel.route_name }}</p>
             <p>Progress: {{ player.travel.progress }} / {{ player.travel.distance }}</p>
             <p>Danger: {{ player.travel.danger }}</p>
-            <form method="post" action="{{ url_for('action') }}">
-                <input type="hidden" name="return_to" value="world">
-                <button type="submit" name="action" value="Continue Travel">Continue Travel</button>
-            </form>
+            {% if player.travel.escort %}<p>An escort rides with you.</p>{% endif %}
         {% else %}
             <p>Current city: <strong>{{ MAP[player.city].name }}</strong></p>
             <p>{{ MAP[player.city].description }}</p>
+            <table>
+                <tr><th>City</th><th>Makes (cheap there)</th><th>Wants (pays well)</th></tr>
+                {% for city_id, specialty in SPECIALTIES.items() %}
+                    <tr>
+                        <td>{{ MAP[city_id].name }}</td>
+                        <td>{{ specialty.makes | join(", ") }}</td>
+                        <td>{{ specialty.wants | join(", ") }}</td>
+                    </tr>
+                {% endfor %}
+            </table>
             {% if available_destinations %}
                 <p style="color:#5a4020; font-size:13px"><em>Click a city on the map to travel there, or use the buttons below.</em></p>
                 {% for dest_id, route in available_destinations.items() %}
@@ -179,13 +193,82 @@
                             Travel to {{ MAP[dest_id].name }}
                             — {{ route.route_name }}
                             — Distance {{ route.distance }}
-                            — Danger {{ route.danger }}
+                            — Danger {{ route.danger }}{{ offset_label(route.danger_offset) }}
                         </button>
+                        {% if can_hire_escort %}
+                            <button type="submit" name="action" value="Travel With Escort">
+                                With escort ({{ escort_cost(route) | money }})
+                            </button>
+                        {% endif %}
                     </form>
                 {% endfor %}
             {% endif %}
         {% endif %}
     </div>
+</div>
+
+<aside class="panel city-panel">
+    {% if player.travel.active %}
+        <h3>On the road</h3>
+        <p>{{ player.travel.route_name }} to {{ MAP[player.travel.to].name }},
+            day {{ player.travel.progress }} of {{ player.travel.distance }}.</p>
+        {% if player.travel.encounter %}
+            <p><em>Someone blocks the road. Choose at the top of the page.</em></p>
+        {% else %}
+            <form method="post" action="{{ url_for('action') }}">
+                <input type="hidden" name="return_to" value="world">
+                <button type="submit" name="action" value="Continue Travel">Continue Travel</button>
+            </form>
+        {% endif %}
+    {% else %}
+        <h3>{{ MAP[player.city].name }}</h3>
+        {% from "_caravan_display.html" import caravan_display %}
+        {{ caravan_display(player, max_camels, PACK_CAPACITY, caravan_capacity) }}
+
+        <h4>Souq</h4>
+        <table>
+            <tr><th>Good</th><th>Buy</th><th>Sell</th><th>Price</th><th>Have</th></tr>
+            {% for item, prices in market.items() %}
+                <tr>
+                    <td>{{ item }}</td>
+                    <td>{{ prices.buy | money }}</td>
+                    <td>{{ prices.sell | money }}</td>
+                    <td>{{ trend(prices) }}</td>
+                    <td>{{ player.trade_inventory.get(item, 0) + player.caravan.cargo.get(item, 0) }}</td>
+                </tr>
+            {% endfor %}
+        </table>
+        <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
+            <input type="hidden" name="return_to" value="world">
+            {{ select("item_name", market.keys() | list) }}
+            <input type="number" name="quantity" value="1" min="1" style="width:50px">
+            <button type="submit" name="action" value="Buy">Buy</button>
+            <button type="submit" name="action" value="Sell">Sell</button>
+        </form>
+        <form method="post" action="{{ url_for('action') }}">
+            <input type="hidden" name="return_to" value="world">
+            <button type="submit" name="action" value="SellAll">Sell all goods</button>
+        </form>
+        <p><a href="{{ url_for('market') }}">Full souq and training →</a></p>
+
+        {% if not player.travel.encounter %}
+            <h4>Fight</h4>
+            <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
+                <input type="hidden" name="return_to" value="world">
+                <input type="hidden" name="action" value="Fight">
+                {{ select("item_name", [("", "Random enemy")] + enemies) }}
+                <button type="submit">Fight!</button>
+            </form>
+        {% endif %}
+
+        <h4>Rest and healing</h4>
+        <form method="post" action="{{ url_for('action') }}">
+            <input type="hidden" name="return_to" value="world">
+            <button type="submit" name="action" value="Rest">Caravanserai ({{ rest_cost | money }}, half health)</button>
+            <button type="submit" name="action" value="Visit Healer">Hakim ({{ healer_cost | money }}, full health)</button>
+        </form>
+    {% endif %}
+</aside>
 </div>
 
 {% endblock %}

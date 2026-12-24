@@ -1,15 +1,747 @@
-from player import Player
-from inventory_service import unequip_item
+"""Run from the game folder with: python -m unittest src.tests"""
 
-player = Player.load()
+import os
+import random
+import tempfile
+import unittest
+from unittest.mock import patch
 
-print("\nBEFORE UNEQUIP")
-player.show_stats()
+from .actions import handle_action
+from .combat import FightResult, _collect_rewards, fight, fight_scene
+from .enemies import ENEMY_GENERATORS
+from .data import CITIES, SPECIALTIES, price_trend
+from .items import create_item_instance
+from .levels import add_xp
+from .map import MAP
+from .money import format_money
+from .player import create_new_player, load_player, normalize_player
+from .storage import execute, load_save, transaction, write_save
+from .utils import compute_total_stats, get_market, get_trade_bonus
+from .roads import (
+    MAX_OFFSET,
+    change_danger_offset,
+    effective_danger,
+    get_danger_offset,
+)
+from .world import change_rep, get_rep, recent_events, record_event, rep_tier, road_id
 
-unequip_item(player, "weapon")
 
-print("\nAFTER UNEQUIP")
-player.show_stats()
+def new_player():
+    return create_new_player("a", "Jan")
 
-player.save()
-print("Player saved.")
+
+def give_and_equip(player, template_id):
+    item = create_item_instance(template_id)
+    player["owned_items"][item["instance_id"]] = item
+    player["inventory_ids"].append(item["instance_id"])
+    return handle_action("Equip", player, item_name=item["instance_id"])[1]
+
+
+def on_the_road(player, enemy="Desert Bandit", toll=20):
+    player["travel"].update(
+        {"active": True, "from": "baghdad", "to": "mosul", "distance": 3, "danger": 2,
+         "route_name": "Tigris road", "encounter": {"enemy": enemy, "toll": toll}}
+    )
+    return player
+
+
+class GameTest(unittest.TestCase):
+    def setUp(self):
+        database = transaction(":memory:")
+        database.__enter__()
+        self.addCleanup(database.__exit__, None, None, None)
+
+
+class SceneTests(GameTest):
+    def scenes(self, action, enemy="Mercenary", times=40, road=False):
+        random.seed(1)
+        for number in range(times):
+            player = new_player()
+            player["gold"] = 500
+            if number % 2:
+                player["current_health"] = 20  # wounded, so some fights are lost
+            if road:
+                player = on_the_road(player, enemy)
+                player["caravan"] = {"camels": 1, "cargo": {"Silk": 6}}
+            yield handle_action(action, player, enemy)[0]
+
+    def test_city_fights_are_four_lines_with_the_full_log_kept(self):
+        outcomes = set()
+        for message in self.scenes("Fight"):
+            lines = message["text"].split("\n")
+            self.assertLessEqual(len(lines), 4)
+            self.assertEqual(lines[0], "A Mercenary picks a fight with you.")
+            self.assertGreater(len(message["details"]), 4)
+            outcomes.add(lines[2].split(".")[0])
+            if "You defeated" in lines[2]:
+                self.assertTrue(lines[3].startswith("Rewards: "))
+                self.assertIn("XP", lines[3])
+        self.assertEqual(outcomes, {"You defeated the Mercenary", "The Mercenary beat you"})
+
+    def test_road_fights_put_losses_and_road_news_in_the_scene(self):
+        messages = list(self.scenes("RoadFight", "Ghul", times=60, road=True))
+        texts = [m["text"] for m in messages]
+        for text in texts:
+            self.assertLessEqual(len(text.split("\n")), 4)
+        self.assertTrue(any("Cargo lost from your camels" in t for t in texts))
+        self.assertTrue(any("standing in Baghdad rises" in t for t in texts))
+
+    def test_level_up_shows_in_the_rewards_line(self):
+        player = new_player()
+        player["xp"] = 49
+        result = FightResult(True, gains=["10 XP"], notes=["You reached level 2!"])
+        message = fight_scene(player, result, "Opening.")
+        self.assertEqual(message["text"].split("\n")[3], "Rewards: 10 XP. You reached level 2!")
+
+    def test_items_found_get_the_right_article(self):
+        result = FightResult(True)
+        with patch("src.combat.random.randint", return_value=1), \
+                patch("src.combat.random.choice", return_value="iron_scimitar"):
+            _collect_rewards(new_player(), ENEMY_GENERATORS["Mercenary"](), 0, result)
+        self.assertIn("an Iron Scimitar", result.gains)
+
+    def test_old_and_new_messages_load(self):
+        execute("INSERT INTO saves (id, player, message) VALUES ('old', '{}', 'Bought 2 Dates.')")
+        self.assertEqual(load_save("old")[1], "Bought 2 Dates.")
+        write_save("new", {}, {"text": "A fight.", "details": ["Blow."]})
+        self.assertEqual(load_save("new")[1], {"text": "A fight.", "details": ["Blow."]})
+        write_save("plain", {}, "Sold 1 Silk.")
+        self.assertEqual(load_save("plain")[1], "Sold 1 Silk.")
+
+
+class StatsTests(GameTest):
+    def test_gear_changes_derived_stats(self):
+        player = new_player()
+        before = compute_total_stats(player)
+        player = give_and_equip(player, "leather_vest")
+        player = give_and_equip(player, "leather_hood")
+        after = compute_total_stats(player)
+        self.assertEqual(after["max_health"], before["max_health"] + 10)
+        self.assertEqual(after["hit_chance"], before["hit_chance"] + 4)
+        self.assertGreater(after["dodge_chance"], before["dodge_chance"])
+
+    def test_intellect_gear_raises_trade_bonus(self):
+        player = new_player()
+        before = get_trade_bonus(player)
+        self.assertGreater(get_trade_bonus(give_and_equip(player, "silver_ring")), before)
+
+    def test_unequip_clamps_health(self):
+        player = give_and_equip(new_player(), "leather_vest")
+        player["current_health"] = 110
+        _, player = handle_action("Unequip", player, item_name="chest")
+        self.assertEqual(player["current_health"], 100)
+
+    def test_new_character_can_beat_mercenary(self):
+        wins = sum(fight(new_player(), "Mercenary").won for _ in range(300))
+        self.assertGreater(wins, 150)
+
+
+class EconomyTests(GameTest):
+    def test_no_profit_within_one_city_at_any_bonus(self):
+        for city in CITIES:
+            for step in range(0, 101):
+                player = new_player()
+                player.update(city=city, trade_xp=step * 20)
+                for prices in get_market(player).values():
+                    self.assertLess(prices["sell"], prices["buy"])
+
+    def test_every_road_pays_a_new_player(self):
+        for city, data in MAP.items():
+            for destination in data["connections"]:
+                player = new_player()
+                player["city"] = city
+                buy = get_market(player)
+                player["city"] = destination
+                sell = get_market(player)
+                self.assertTrue(any(sell[g]["sell"] > buy[g]["buy"] for g in buy),
+                                f"{city} to {destination}")
+
+    def test_price_trends(self):
+        # Silk buys for 30, 18, 45 and 45: the average is 34.5.
+        self.assertEqual(price_trend("aleppo", "Silk"), "low")
+        self.assertEqual(price_trend("baghdad", "Silk"), "low")
+        self.assertEqual(price_trend("mosul", "Silk"), "high")
+        # Spices: 7, 18, 12, 12, average 12.25.
+        self.assertEqual(price_trend("aleppo", "Spices"), "average")
+        for city in CITIES:
+            for good in SPECIALTIES[city]["makes"]:
+                self.assertEqual(price_trend(city, good), "low")
+            for good in SPECIALTIES[city]["wants"]:
+                self.assertEqual(price_trend(city, good), "high")
+
+    def test_trend_ignores_the_trade_bonus(self):
+        player = new_player()
+        before = get_market(player)["Silk"]["trend"]
+        change_rep("a", "baghdad", 100)
+        self.assertEqual(get_market(player)["Silk"]["trend"], before)
+
+    def test_specialties_cover_all_cities(self):
+        self.assertEqual(set(SPECIALTIES), set(MAP))
+
+    def test_pack_limit_and_camel_overflow(self):
+        player = new_player()
+        player["gold"] = 1000
+        _, player = handle_action("Buy", player, "Dates", 11)
+        self.assertEqual(player["gold"], 1000)
+        _, player = handle_action("BuyCamel", player)
+        _, player = handle_action("Buy", player, "Dates", 15)
+        self.assertEqual(player["trade_inventory"]["Dates"], 10)
+        self.assertEqual(player["caravan"]["cargo"], {"Dates": 5})
+        _, player = handle_action("Sell", player, "Dates", 12)
+        self.assertEqual(player["trade_inventory"]["Dates"], 3)
+        self.assertEqual(player["caravan"]["cargo"], {})
+
+    def test_trade_bonus_uses_positive_local_standing(self):
+        player = new_player()
+        before = get_trade_bonus(player)
+        change_rep("a", "mosul", 20)
+        self.assertEqual(get_trade_bonus(player), before)
+        change_rep("a", "baghdad", -40)
+        self.assertEqual(get_trade_bonus(player), before)
+        player["city"] = "mosul"
+        self.assertAlmostEqual(get_trade_bonus(player), before + 0.06)
+        change_rep("a", "mosul", 200)
+        self.assertEqual(get_trade_bonus(player), 0.30)
+
+    def test_trading_standing_is_capped_per_visit(self):
+        player = new_player()
+        player["gold"] = 100000
+        _, player = handle_action("Buy", player, "Dates", 9)
+        self.assertEqual(get_rep("a", "baghdad"), 0)
+        _, player = handle_action("Sell", player, "Dates", 9)
+        for _ in range(10):
+            _, player = handle_action("Buy", player, "Dates", 10)
+            message, player = handle_action("Sell", player, "Dates", 10)
+        self.assertEqual(get_rep("a", "baghdad"), 3)
+        self.assertIn("next visit", message)
+
+        player["travel"].update(
+            {"active": True, "from": "mosul", "to": "baghdad", "progress": 2,
+             "distance": 3, "danger": 2, "route_name": "Southern river road"}
+        )
+        with patch("src.travel.roll_travel_event", return_value=None):
+            _, player = handle_action("Continue Travel", player)
+        _, player = handle_action("Buy", player, "Dates", 10)
+        self.assertEqual(get_rep("a", "baghdad"), 4)
+
+    def test_sell_all_empties_pack_and_camels(self):
+        player = new_player()
+        player["caravan"] = {"camels": 1, "cargo": {"Silk": 6, "Dates": 2}}
+        player["trade_inventory"].update(Dates=3, Spices=1)
+        message, player = handle_action("SellAll", player)
+        self.assertEqual(sum(player["trade_inventory"].values()), 0)
+        self.assertEqual(player["caravan"]["cargo"], {})
+        self.assertEqual(player["gold"], 100 + 1 * 4 + 6 * 15 + 5 * 2)
+        self.assertEqual(len(message.split("\n")), 3)
+        self.assertEqual(
+            [e["summary"] for e in recent_events("baghdad")],
+            ["Jan sold 5 Dates in Baghdad.", "Jan sold 6 Silk in Baghdad.",
+             "Jan sold 1 Spices in Baghdad."],
+        )
+
+    def test_sell_all_with_nothing_or_on_the_road(self):
+        self.assertEqual(handle_action("SellAll", new_player())[0], "You have no goods to sell.")
+        player = on_the_road(new_player())
+        player["travel"]["encounter"] = None
+        player["trade_inventory"]["Silk"] = 2
+        message, player = handle_action("SellAll", player)
+        self.assertEqual(player["trade_inventory"]["Silk"], 2)
+        self.assertIn("while traveling", message)
+
+    def test_training_and_rest_cost_money(self):
+        player = new_player()
+        player["current_health"] = 10
+        _, player = handle_action("Train", player, "strength")
+        self.assertEqual(player["gold"], 70)
+        _, player = handle_action("Rest", player)
+        self.assertEqual((player["gold"], player["current_health"]), (60, 60))
+
+    def test_no_rest_on_the_road(self):
+        player = on_the_road(new_player())
+        player["travel"]["encounter"] = None
+        player["current_health"] = 10
+        _, player = handle_action("Rest", player)
+        self.assertEqual((player["gold"], player["current_health"]), (100, 10))
+
+    def test_broke_and_wounded_player_gets_help(self):
+        player = new_player()
+        player.update(gold=0, current_health=1)
+        _, player = handle_action("Visit Healer", player)
+        self.assertEqual((player["gold"], player["current_health"]), (0, 30))
+
+    def test_money_format(self):
+        self.assertEqual(format_money(0), "0 dirhams")
+        self.assertEqual(format_money(21), "1 dinar 1 dirham")
+        self.assertEqual(format_money(100), "5 dinars")
+
+
+class RoadTests(GameTest):
+    def setUp(self):
+        super().setUp()
+        self.player = on_the_road(new_player())
+        self.player["caravan"] = {"camels": 1, "cargo": {"Silk": 8}}
+        self.player["trade_inventory"]["Silk"] = 5
+
+    def test_encounter_blocks_travel(self):
+        _, player = handle_action("Continue Travel", self.player)
+        self.assertEqual(player["travel"]["progress"], 0)
+
+    def test_pay(self):
+        _, player = handle_action("RoadPay", self.player)
+        self.assertEqual(player["gold"], 80)
+        self.assertIsNone(player["travel"]["encounter"])
+
+    def test_ghul_cannot_be_paid(self):
+        self.player["travel"]["encounter"] = {"enemy": "Ghul", "toll": None}
+        _, player = handle_action("RoadPay", self.player)
+        self.assertIsNotNone(player["travel"]["encounter"])
+
+    def test_defeat_costs_camel_cargo_but_not_the_pack(self):
+        with patch("src.encounters.fight", return_value=FightResult(False)):
+            _, player = handle_action("RoadFight", self.player)
+        self.assertEqual(player["gold"], 80)
+        self.assertEqual(player["caravan"]["cargo"], {"Silk": 4})
+        self.assertEqual(player["trade_inventory"]["Silk"], 5)
+
+    def test_victory_raises_standing_at_both_ends(self):
+        with patch("src.encounters.fight", return_value=FightResult(True)):
+            handle_action("RoadFight", self.player)
+        reps = [get_rep("a", city) for city in ("baghdad", "mosul", "aleppo")]
+        self.assertEqual(reps, [1, 1, 0])
+
+    def test_failed_escape(self):
+        with patch("src.encounters.random.randint", return_value=100):
+            _, player = handle_action("RoadFlee", self.player)
+        self.assertEqual(player["caravan"]["cargo"], {"Silk": 6})
+        self.assertEqual(player["current_health"], 80)
+
+
+class EventTests(GameTest):
+    def road_events(self):
+        return execute(
+            "SELECT kind, summary, city_id FROM events WHERE road_id = ? ORDER BY id",
+            ("baghdad-mosul",),
+        ).fetchall()
+
+    def test_trades(self):
+        _, player = handle_action("Buy", new_player(), "Dates", 4)
+        handle_action("Sell", player, "Dates", 3)
+        handle_action("Buy", player, "Silk", 9999)  # refused, so no event
+        events = recent_events("baghdad")
+        self.assertEqual(
+            [(e["kind"], e["summary"]) for e in events],
+            [("trade", "Jan sold 3 Dates in Baghdad."),
+             ("trade", "Jan bought 4 Dates in Baghdad.")],
+        )
+        self.assertEqual(events[1]["data"]["quantity"], 4)
+
+    def test_departure_and_arrival(self):
+        _, player = handle_action("Travel", new_player(), destination="mosul")
+        player["travel"]["progress"] = 2
+        with patch("src.travel.roll_travel_event", return_value=None):
+            handle_action("Continue Travel", player)
+        for city, kind, summary in (
+            ("baghdad", "depart", "Jan left Baghdad for Mosul."),
+            ("mosul", "arrive", "Jan arrived in Mosul from Baghdad."),
+        ):
+            event, = recent_events(city)
+            self.assertEqual((event["kind"], event["summary"]), (kind, summary))
+
+    def test_city_fights(self):
+        for won, verb in ((True, "defeated"), (False, "was beaten by")):
+            with patch("src.actions.fight", return_value=FightResult(won)):
+                handle_action("Fight", new_player(), "Ayyar")
+            event = recent_events("baghdad")[0]
+            self.assertEqual(event["kind"], "fight")
+            self.assertEqual(event["summary"], f"Jan {verb} an Ayyar in Baghdad.")
+
+    def test_road_encounters(self):
+        for won in (True, False):
+            with patch("src.encounters.fight", return_value=FightResult(won)):
+                handle_action("RoadFight", on_the_road(new_player()))
+        for roll in (1, 100):
+            with patch("src.encounters.random.randint", return_value=roll):
+                handle_action("RoadFlee", on_the_road(new_player()))
+        handle_action("RoadPay", on_the_road(new_player()))
+        self.assertEqual(self.road_events(), [
+            (kind, f"Jan {text} a Desert Bandit on the Tigris road.", None)
+            for kind, text in (
+                ("fight", "drove off"),
+                ("fight", "was robbed by"),
+                ("encounter", "escaped"),
+                ("encounter", "barely got away from"),
+                ("encounter", "paid off"),
+            )
+        ])
+
+
+class RoadMemoryTests(GameTest):
+    DAY = 24 * 60 * 60
+
+    def setUp(self):
+        super().setUp()
+        self.now = 1_000_000
+        clock = patch("src.roads.time.time", side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def fight_on_tigris(self, won, times=1):
+        for _ in range(times):
+            with patch("src.encounters.fight", return_value=FightResult(won)):
+                handle_action("RoadFight", on_the_road(new_player()))
+
+    def test_offset_is_clamped(self):
+        for _ in range(5):
+            change_danger_offset("baghdad-mosul", 1)
+        self.assertEqual(get_danger_offset("baghdad-mosul"), MAX_OFFSET)
+        for _ in range(9):
+            change_danger_offset("baghdad-mosul", -1)
+        self.assertEqual(get_danger_offset("baghdad-mosul"), -1)
+        self.assertEqual(get_danger_offset("aleppo-mosul"), 0)
+
+    def test_effective_danger_stays_between_one_and_five(self):
+        change_danger_offset("damascus-mosul", 2)  # desert track, base 4
+        self.assertEqual(effective_danger("mosul", "damascus"), (5, 2))
+        change_danger_offset("aleppo-damascus", -1)  # base 2
+        self.assertEqual(effective_danger("damascus", "aleppo"), (1, -1))
+
+    def test_offset_decays_one_step_per_day(self):
+        change_danger_offset("baghdad-mosul", 2)
+        self.now += self.DAY - 1
+        self.assertEqual(get_danger_offset("baghdad-mosul"), 2)
+        self.now += 1
+        self.assertEqual(get_danger_offset("baghdad-mosul"), 1)
+        self.now += self.DAY * 5
+        self.assertEqual(get_danger_offset("baghdad-mosul"), 0)
+
+        change_danger_offset("baghdad-mosul", -1)
+        self.now += self.DAY
+        self.assertEqual(get_danger_offset("baghdad-mosul"), 0)
+
+    def test_clearing_a_road_many_times_counts_once(self):
+        self.fight_on_tigris(won=True, times=100)
+        self.assertEqual(effective_danger("baghdad", "mosul"), (1, -1))
+        for city in ("baghdad", "mosul"):
+            road_news = [e for e in recent_events(city, 50) if e["kind"] == "road"]
+            self.assertEqual(len(road_news), 1)
+        self.now += self.DAY
+        self.assertEqual(effective_danger("baghdad", "mosul"), (2, 0))
+
+    def test_robbery_raises_danger_and_both_cities_hear(self):
+        self.fight_on_tigris(won=False)
+        self.assertEqual(effective_danger("baghdad", "mosul"), (3, 1))
+        for city in ("baghdad", "mosul"):
+            self.assertEqual(
+                recent_events(city, 1)[0]["summary"],
+                "Robbers grow bolder on the Tigris road after Jan was robbed "
+                "by a Desert Bandit.",
+            )
+        self.assertEqual(recent_events("aleppo"), [])
+
+    def test_paying_and_fleeing_leave_the_road_alone(self):
+        handle_action("RoadPay", on_the_road(new_player()))
+        for roll in (1, 100):
+            with patch("src.encounters.random.randint", return_value=roll):
+                handle_action("RoadFlee", on_the_road(new_player()))
+        self.assertEqual(get_danger_offset("baghdad-mosul"), 0)
+
+    def test_trips_use_todays_danger(self):
+        change_danger_offset("baghdad-mosul", 2)
+        _, player = handle_action("Travel", new_player(), destination="mosul")
+        self.assertEqual(player["travel"]["danger"], 4)
+        change_danger_offset("baghdad-mosul", -1)
+        self.assertEqual(player["travel"]["danger"], 4)  # fixed for this trip
+
+
+class LevelTests(GameTest):
+    def test_levels_unlock_camels_escorts_and_desert_track(self):
+        player = new_player()
+        player.update(gold=1000, city="damascus")
+        _, player = handle_action("BuyCamel", player, quantity=3)
+        self.assertEqual(player["caravan"]["camels"], 0)
+        for action, destination in (("Travel With Escort", "baghdad"), ("Travel", "mosul")):
+            _, player = handle_action(action, player, destination=destination)
+            self.assertFalse(player["travel"]["active"])
+
+        add_xp(player, 150)
+        self.assertEqual((player["level"], player["xp"]), (3, 0))
+        _, player = handle_action("BuyCamel", player, quantity=6)
+        _, player = handle_action("Travel With Escort", player, destination="mosul")
+        self.assertEqual(player["caravan"]["camels"], 6)
+        self.assertTrue(player["travel"]["escort"])
+
+
+class PageTests(unittest.TestCase):
+    """The pages themselves, through Flask's test client."""
+
+    def setUp(self):
+        import app as web
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.web = web
+        self.database = os.path.join(folder.name, "game.db")
+        patcher = patch.dict(web.app.config, DATABASE=self.database)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = web.app.test_client()
+        self.client.get("/")
+        with self.client.session_transaction() as session:
+            self.save_id = session["save_id"]
+
+    def change(self, update):
+        """Edit the saved player, or the world, directly in the database."""
+        with transaction(self.database):
+            player, _ = load_player(self.save_id)
+            update(player)
+            write_save(self.save_id, player)
+
+    def page(self, path="/"):
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        return response.get_data(as_text=True)
+
+    def test_home_is_the_map_with_the_city_panel(self):
+        html = self.page("/")
+        self.assertIn('id="game-map"', html)
+        self.assertIn('class="panel city-panel"', html)
+        for action in ("Buy", "Sell", "Rest", "Visit Healer"):
+            self.assertIn(f'value="{action}"', html)
+        self.assertEqual(self.page("/world"), html)
+
+    def test_city_panel_actions_return_home(self):
+        response = self.client.post(
+            "/action",
+            data={"action": "Buy", "item_name": "Dates", "quantity": "2",
+                  "return_to": "world"},
+        )
+        self.assertEqual(response.headers["Location"], "/world")
+        self.assertIn("Bought 2 Dates", self.page("/"))
+
+    def test_strip_in_a_city(self):
+        def setup(player):
+            change_rep(self.save_id, "baghdad", 20)
+            record_event("trade", "Jan sold 3 Dates in Baghdad.", city_id="baghdad")
+            record_event("trade", "Someone in Mosul.", city_id="mosul")
+
+        self.change(setup)
+        for path in ("/", "/character", "/market", "/caravan"):
+            strip = self.strip(self.page(path))
+            for text in ("Baghdad", "Known (20)", "Jan sold 3 Dates in Baghdad.",
+                         "Damascus danger 3", "Mosul danger 2"):
+                self.assertIn(text, strip)
+            self.assertNotIn("Someone in Mosul", strip)
+
+    def test_strip_on_a_quiet_road_and_a_busy_one(self):
+        def leave(player):
+            player["travel"].update(
+                {"active": True, "from": "baghdad", "to": "mosul", "progress": 1,
+                 "distance": 3, "danger": 2, "route_name": "Tigris road"}
+            )
+
+        self.change(leave)
+        strip = self.strip(self.page("/"))
+        for text in ("Tigris road", "to Mosul, day 1 of 3, danger 2", "The road is quiet."):
+            self.assertIn(text, strip)
+        self.assertIn('value="Continue Travel"', self.page("/"))
+
+        self.change(lambda player: record_event(
+            "fight", "Jan drove off an Ayyar on the Tigris road.", road_id="baghdad-mosul"))
+        self.assertIn("Jan drove off an Ayyar", self.strip(self.page("/")))
+
+    def test_locked_roads_are_not_listed(self):
+        self.change(lambda player: player.update(city="damascus"))
+        self.assertNotIn("Mosul danger", self.strip(self.page("/")))
+        self.change(lambda player: player.update(level=3))
+        self.assertIn("Mosul danger 4", self.strip(self.page("/")))
+
+    def test_map_and_strip_show_road_danger(self):
+        self.change(lambda player: change_danger_offset("baghdad-mosul", 1))
+        html = self.page("/")
+        self.assertIn("Mosul danger 3 (+1)", self.strip(html))
+        self.assertIn("Damascus danger 3,", self.strip(html))
+        self.assertIn("3d · danger 3 (+1)", html)
+        self.assertIn("<title>Danger 3</title>", html)
+
+    def test_caravan_display(self):
+        def load_up(player):
+            player.update(level=2)
+            player["caravan"] = {"camels": 1, "cargo": {"Silk": 4, "Dates": 1}}
+            player["trade_inventory"]["Spices"] = 10
+
+        self.change(load_up)
+        for path in ("/", "/caravan"):
+            html = self.page(path)
+            self.assertEqual(html.count('class="camel owned"'), 1)
+            self.assertEqual(html.count('class="camel spare"'), 3)
+            self.assertIn("Camels: <strong>5 / 10</strong>", html)
+            self.assertIn("Pack: <strong>10 / 10</strong>", html)
+            for piece in ("Silk 4", "Dates 1", "Spices 10"):
+                self.assertIn(f'title="{piece}"', html)
+                self.assertIn(f"</i>{piece}</span>", html)
+            self.assertIn("width: 40.0%", html)
+
+    def test_caravan_display_without_camels(self):
+        html = self.page("/caravan")
+        self.assertIn("0 of 2 camels", html)
+        self.assertNotIn('aria-label="Camels', html)
+        self.assertIn("<span>Empty</span>", html)
+
+    def test_price_arrows_on_both_pages(self):
+        for path in ("/", "/market"):
+            html = self.page(path)
+            self.assertIn('<span class="trend trend-low">▼ low</span>', html)
+            self.assertIn('<span class="trend trend-high">▲ high</span>', html)
+            self.assertEqual(html.count('class="trend trend-'), 5)
+
+    def give_items(self, *template_ids):
+        def give(player):
+            for template_id in template_ids:
+                item = create_item_instance(template_id)
+                player["owned_items"][item["instance_id"]] = item
+                player["inventory_ids"].append(item["instance_id"])
+
+        self.change(give)
+
+    def test_items_without_a_picture_get_an_emoji(self):
+        self.give_items("iron_scimitar", "copper_ring", "leather_vest", "iron_helm")
+        html = self.page("/character")
+        self.assertNotIn("<img", html)
+        for emoji in ("⚔️", "💍", "🧥", "🪖"):
+            self.assertIn(f'<span class="item-icon" aria-hidden="true">{emoji}</span>', html)
+
+    def test_items_with_a_picture_use_it(self):
+        self.give_items("iron_scimitar")
+        with tempfile.TemporaryDirectory() as static:
+            os.makedirs(os.path.join(static, "icons"))
+            open(os.path.join(static, "icons", "iron_scimitar.png"), "wb").close()
+            original = self.web.app.static_folder
+            self.web.app.static_folder = static
+            try:
+                html = self.page("/character")
+            finally:
+                self.web.app.static_folder = original
+        self.assertIn('<img class="item-icon" src="/static/icons/iron_scimitar.png"', html)
+
+    def test_fight_message_shows_a_short_scene_and_a_collapsed_log(self):
+        self.client.post("/action", data={"action": "Fight", "item_name": "Ayyar",
+                                          "return_to": "world"})
+        html = self.page("/")
+        message = html[html.index('<div class="message">'):html.index("</details>")]
+        self.assertIn("An Ayyar picks a fight with you.", message)
+        self.assertIn("<summary>Full fight</summary>", message)
+        self.assertNotIn("<details>", self.page("/"))  # shown once
+
+    def test_common_city_actions_are_on_the_map(self):
+        html = self.page("/")
+        panel = html[html.index('class="panel city-panel"'):]
+        for action in ("Buy", "Sell", "SellAll", "Rest", "Visit Healer", "Fight"):
+            self.assertIn(f'value="{action}"', panel)
+        self.assertIn('<option value="Mercenary"', panel)
+        self.assertNotIn('<option value="Ghul"', panel)
+
+    def test_fight_from_the_map_returns_to_the_map(self):
+        response = self.client.post("/action", data={
+            "action": "Fight", "item_name": "Rival Trader", "return_to": "world"})
+        self.assertEqual(response.headers["Location"], "/world")
+        self.assertIn("A Rival Trader picks a fight with you.", self.page("/"))
+
+    def test_pages_remember_the_scroll_position(self):
+        for path in ("/", "/market", "/caravan", "/character"):
+            self.assertIn('sessionStorage.setItem("scroll"', self.page(path))
+
+    def test_reset_lands_on_the_map(self):
+        self.assertEqual(self.client.get("/reset").headers["Location"], "/world")
+
+    @staticmethod
+    def strip(html):
+        start = html.index('<div class="strip">')
+        return html[start:html.index("</div>", start)]
+
+
+class SaveTests(GameTest):
+    def test_old_save_is_upgraded(self):
+        player = normalize_player({"city": "Damascus", "strength": 9, "gold": 5, "health": 40})
+        self.assertEqual(player["city"], "damascus")
+        self.assertEqual(player["base_stats"]["strength"], 9)
+        self.assertEqual((player["gold"], player["current_health"]), (5, 40))
+
+    def test_old_reputation_becomes_local_standing_once(self):
+        write_save("a", {"city": "Damascus", "reputation": 80})
+        for _ in range(2):
+            player, _ = load_player("a")
+            self.assertNotIn("reputation", player)
+            self.assertEqual(get_rep("a", "damascus"), 39)
+        self.assertEqual(get_rep("a", "baghdad"), 0)
+
+    def test_defaults_are_not_shared(self):
+        new_player()["caravan"]["cargo"]["Silk"] = 1
+        self.assertEqual(new_player()["caravan"]["cargo"], {})
+
+    def test_large_save_round_trip(self):
+        player = new_player()
+        for _ in range(500):
+            item = create_item_instance("copper_ring")
+            player["owned_items"][item["instance_id"]] = item
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "game.db")
+            with transaction(path):
+                write_save("a", player, "hello")
+            with transaction(path):
+                self.assertEqual(load_save("a"), (player, "hello"))
+                self.assertIsNone(load_save("b"))
+
+    def test_failed_transaction_saves_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "game.db")
+            with self.assertRaises(ZeroDivisionError), transaction(path):
+                write_save("a", new_player())
+                record_event("trade", "Jan bought 1 Silk.", "a", "baghdad")
+                1 / 0
+            with transaction(path):
+                self.assertIsNone(load_save("a"))
+                self.assertEqual(recent_events("baghdad"), [])
+
+
+class WorldTests(GameTest):
+    def test_standing_is_clamped(self):
+        self.assertEqual(change_rep("a", "baghdad", -500), -100)
+        self.assertEqual(change_rep("a", "baghdad", 900), 100)
+        self.assertEqual(get_rep("a", "mosul"), 0)
+        self.assertEqual(get_rep("b", "baghdad"), 0)
+
+    def test_tier_boundaries(self):
+        for low, high, tier in (
+            (-100, -50, "Notorious"), (-49, -15, "Distrusted"), (-14, 14, "Stranger"),
+            (15, 39, "Known"), (40, 74, "Respected"), (75, 100, "Honoured"),
+        ):
+            self.assertEqual((rep_tier(low), rep_tier(high)), (tier, tier))
+
+    def test_gains_count_half_above_fifty(self):
+        self.assertEqual(change_rep("a", "baghdad", 49), 49)
+        self.assertEqual(change_rep("a", "baghdad", 3), 51)
+        self.assertEqual(change_rep("a", "baghdad", 1), 51)
+        self.assertEqual(change_rep("a", "baghdad", 1), 52)
+        self.assertEqual(change_rep("a", "baghdad", -2), 50)
+
+    def test_crossing_a_tier_writes_an_event(self):
+        change_rep("a", "baghdad", 14, name="Jan")
+        self.assertEqual(recent_events("baghdad"), [])
+        change_rep("a", "baghdad", 1, name="Jan")
+        change_rep("a", "baghdad", 1, name="Jan")
+        events = recent_events("baghdad")
+        self.assertEqual([e["summary"] for e in events], ["Jan is now Known in Baghdad."])
+        self.assertEqual(events[0]["kind"], "rep_tier")
+
+    def test_recent_events_limit_order_and_city(self):
+        for number in range(12):
+            record_event("trade", f"Event {number}", city_id="baghdad", data={"n": number})
+        record_event("trade", "Elsewhere", city_id="mosul")
+        record_event("fight", "On the road", road_id=road_id("mosul", "baghdad"))
+        events = recent_events("baghdad")
+        self.assertEqual([e["data"]["n"] for e in events], list(range(11, 1, -1)))
+        self.assertEqual(len(recent_events("baghdad", limit=3)), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

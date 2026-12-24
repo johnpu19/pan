@@ -1,0 +1,125 @@
+"""Saves live in SQLite. The browser cookie only holds the save's id."""
+
+import json
+import os
+import secrets
+import sqlite3
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
+
+
+SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS saves ("
+    "id TEXT PRIMARY KEY, player TEXT NOT NULL, message TEXT)",
+    # Append-only: never update or delete events.
+    """CREATE TABLE IF NOT EXISTS events (
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts        INTEGER NOT NULL,
+        kind      TEXT NOT NULL,
+        player_id TEXT,
+        city_id   TEXT,
+        road_id   TEXT,
+        summary   TEXT NOT NULL,
+        data      TEXT
+    )""",
+    "CREATE INDEX IF NOT EXISTS events_city ON events(city_id, id DESC)",
+    "CREATE INDEX IF NOT EXISTS events_road ON events(road_id, id DESC)",
+    # half_points is 1 when half a point is saved up, see world.change_rep.
+    """CREATE TABLE IF NOT EXISTS reputation (
+        player_id   TEXT NOT NULL,
+        city_id     TEXT NOT NULL,
+        value       INTEGER NOT NULL DEFAULT 0,
+        half_points INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (player_id, city_id)
+    )""",
+    # Shared by all players, see roads.py.
+    """CREATE TABLE IF NOT EXISTS road_state (
+        road_id       TEXT PRIMARY KEY,
+        danger_offset INTEGER NOT NULL DEFAULT 0,
+        updated_at    INTEGER NOT NULL
+    )""",
+)
+
+_connection = ContextVar("connection")
+
+
+@contextmanager
+def transaction(db_path):
+    """Everything stored inside this block is saved together, or not at all."""
+    # isolation_level=None: BEGIN and COMMIT are written out below.
+    with closing(sqlite3.connect(db_path, isolation_level=None)) as connection:
+        for statement in SCHEMA:
+            connection.execute(statement)
+
+        # Taking the write lock first makes a double click wait its turn.
+        connection.execute("BEGIN IMMEDIATE")
+        token = _connection.set(connection)
+        try:
+            yield
+            connection.execute("COMMIT")
+        except BaseException:
+            connection.execute("ROLLBACK")
+            raise
+        finally:
+            _connection.reset(token)
+
+
+def execute(sql, parameters=()):
+    """Run a statement in the current transaction."""
+    return _connection.get().execute(sql, parameters)
+
+
+def load_save(save_id):
+    """Returns (player dict, message), or None if there is no such save."""
+    row = execute(
+        "SELECT player, message FROM saves WHERE id = ?", (save_id,)
+    ).fetchone()
+    return (json.loads(row[0]), _read_message(row[1])) if row else None
+
+
+def _read_message(stored):
+    """Messages are text, or {"text", "details"} for fights. Old saves hold text."""
+    if stored is None:
+        return None
+    try:
+        message = json.loads(stored)
+    except ValueError:
+        return stored
+    return message if isinstance(message, (dict, str)) else stored
+
+
+def write_save(save_id, player, message=None):
+    execute(
+        "INSERT INTO saves (id, player, message) VALUES (?, ?, ?) "
+        "ON CONFLICT (id) DO UPDATE "
+        "SET player = excluded.player, message = excluded.message",
+        (save_id, json.dumps(player), None if message is None else json.dumps(message)),
+    )
+
+
+def clear_message(save_id):
+    execute("UPDATE saves SET message = NULL WHERE id = ?", (save_id,))
+
+
+def delete_save(save_id):
+    """Removes the player and their standing. Their events stay as history."""
+    execute("DELETE FROM reputation WHERE player_id = ?", (save_id,))
+    execute("DELETE FROM saves WHERE id = ?", (save_id,))
+
+
+def load_secret_key(instance_path):
+    """SECRET_KEY from the environment, or a random key kept outside git."""
+    if os.environ.get("SECRET_KEY"):
+        return os.environ["SECRET_KEY"]
+
+    path = os.path.join(instance_path, "secret_key")
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        with open(path) as f:
+            return f.read()
+
+    key = secrets.token_hex(32)
+    with os.fdopen(descriptor, "w") as f:
+        f.write(key)
+    return key

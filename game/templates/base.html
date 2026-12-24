@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Medieval RPG</title>
+    <title>Caravans of Baghdad</title>
     <style>
         body {
             font-family: 'Georgia', serif;
@@ -107,11 +107,154 @@
             font-weight: bold;
         }
 
+        /* ── City strip ── */
+        .strip {
+            background-color: #efe3b8;
+            border-bottom: 1px solid #c9b88c;
+            padding: 6px 20px;
+            font-size: 13px;
+            color: #3e2f1c;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .strip .gossip {
+            font-style: italic;
+        }
+
+        /* ── Home: map with the city panel beside it ── */
+        .home {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px;
+            align-items: flex-start;
+        }
+
+        .home .map-panel {
+            flex: 1 1 480px;
+            min-width: 0;
+            margin-bottom: 0;
+        }
+
+        .home .city-panel {
+            flex: 0 0 340px;
+            margin-bottom: 0;
+        }
+
+        .city-panel table {
+            width: 100%;
+            font-size: 13px;
+        }
+
+        .city-panel th,
+        .city-panel td {
+            padding: 3px 5px;
+            white-space: nowrap;
+        }
+
+        .city-panel h4 {
+            margin: 16px 0 4px;
+            color: #3e2f1c;
+        }
+
+        .city-panel button {
+            width: 100%;
+            margin-top: 4px;
+        }
+
+        .city-panel .inline-buttons button {
+            width: auto;
+        }
+
+        /* ── Caravan display ── */
+        .caravan-display {
+            margin-bottom: 12px;
+        }
+
+        .camels {
+            font-size: 22px;
+            line-height: 1.2;
+        }
+
+        .camel.spare {
+            opacity: 0.25;
+            filter: grayscale(1);
+        }
+
+        .camel-count {
+            font-size: 12px;
+            margin-left: 6px;
+            vertical-align: middle;
+        }
+
+        .cargo {
+            margin-top: 8px;
+            font-size: 13px;
+        }
+
+        .cargo-bar {
+            display: flex;
+            height: 14px;
+            background: #e8dcb0;
+            border: 1px solid #b89f5d;
+            overflow: hidden;
+        }
+
+        .cargo-legend span {
+            margin-right: 10px;
+            white-space: nowrap;
+        }
+
+        .cargo-legend i {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            margin-right: 3px;
+        }
+
+        /* ── Price arrows: the words carry the meaning, colour only helps ── */
+        .trend {
+            font-size: 11px;
+            white-space: nowrap;
+        }
+
+        .trend-high {
+            color: #2e6b2e;
+        }
+
+        .trend-low {
+            color: #8b1a1a;
+        }
+
+        .trend-average {
+            color: #7a6a4a;
+        }
+
+        .item-icon {
+            display: inline-block;
+            width: 20px;
+            text-align: center;
+            vertical-align: middle;
+        }
+
+        .message details {
+            margin-top: 8px;
+            font-size: 13px;
+        }
+
+        .message summary {
+            cursor: pointer;
+        }
+
         /* ── Page wrapper ── */
         .page {
             padding: 20px;
         }
     </style>
+{% macro offset_label(offset) %}{% if offset > 0 %} (+{{ offset }}){% elif offset < 0 %} ({{ offset }}){% endif %}{% endmacro %}
+{% macro trend(prices) %}<span class="trend trend-{{ prices.trend }}">{% if prices.trend == "high" %}▲ high{% elif prices.trend == "low" %}▼ low{% else %}– average{% endif %}</span>{% endmacro %}
+{% macro icon(template) %}{% set found = item_icon(template) %}{% if found.src %}<img class="item-icon" src="{{ found.src }}" alt="" width="20" height="20">{% else %}<span class="item-icon" aria-hidden="true">{{ found.emoji }}</span>{% endif %}{% endmacro %}
 {% macro select(name, options, default="") %}
 {#
 Renders a <select> that restores the last submitted value from last_form.
@@ -137,32 +280,60 @@ Renders a <select> that restores the last submitted value from last_form.
     <div class="topbar">
         <span class="topbar-name">{{ player.name }}</span>
         <div class="topbar-stats">
-            <span>
-                {% if player.travel.active %}
-                    Traveling → <strong>{{ MAP[player.travel.to].name }}</strong>
-                    ({{ player.travel.progress }}/{{ player.travel.distance }})
-                {% elif player.city in MAP %}
-                    📍 <strong>{{ MAP[player.city].name }}</strong>
-                {% endif %}
-            </span>
             <span>❤ <strong>{{ player.current_health }}/{{ total_stats.max_health }}</strong></span>
-            <span>💰 <strong>{{ player.gold }}</strong></span>
-            <span>Rep: <strong>{{ player.reputation }}</strong></span>
+            <span>💰 <strong>{{ player.gold | money }}</strong></span>
+            <span>Level <strong>{{ player.level }}</strong>{% if player.level < MAX_LEVEL %} ({{ player.xp }}/{{ xp_needed }} XP){% endif %}</span>
+            <span>🎒 <strong>{{ pack_total }}/{{ PACK_CAPACITY }}</strong></span>
+            <span>🐪 <strong>{{ caravan_cargo_total }}/{{ caravan_capacity }}</strong></span>
         </div>
     </div>
 
     <div class="nav">
+        <a href="{{ url_for('world') }}"     class="{% if active_page == 'world'     %}active{% endif %}">Map</a>
         <a href="{{ url_for('character') }}" class="{% if active_page == 'character' %}active{% endif %}">Character</a>
-        <a href="{{ url_for('world') }}"     class="{% if active_page == 'world'     %}active{% endif %}">World & Travel</a>
-        <a href="{{ url_for('market') }}"    class="{% if active_page == 'market'    %}active{% endif %}">Market & Actions</a>
+        <a href="{{ url_for('market') }}"    class="{% if active_page == 'market'    %}active{% endif %}">Souq & City</a>
         <a href="{{ url_for('caravan') }}"   class="{% if active_page == 'caravan'   %}active{% endif %}">Caravan</a>
+    </div>
+
+    <div class="strip">
+        📍 <strong>{{ strip.place }}</strong> · {{ strip.detail }}
+        · <span class="gossip">“{{ strip.gossip }}”</span>
+        {% if strip.roads %}
+            · Roads:
+            {% for name, danger, offset in strip.roads %}{{ name }} danger {{ danger }}{{ offset_label(offset) }}{% if not loop.last %}, {% endif %}{% endfor %}
+        {% endif %}
     </div>
 
     <div class="page">
 
         {% if message %}
+            {#- The box keeps line breaks, so the tags below sit tight together. -#}
             <div class="message">
-                <strong>{{ message }}</strong>
+                {%- if message is mapping -%}
+                    <strong>{{ message.text }}</strong>
+                    {%- if message.details -%}
+                        <details><summary>Full fight</summary><div class="fight-log">{{ message.details | join("\n") }}</div></details>
+                    {%- endif -%}
+                {%- else -%}
+                    <strong>{{ message }}</strong>
+                {%- endif -%}
+            </div>
+        {% endif %}
+
+        {% if player.travel.encounter %}
+            {% set encounter = player.travel.encounter %}
+            <div class="section">
+                <h3>{{ encounter.enemy }} on the road!</h3>
+                <p>If you lose the fight, you lose a fifth of your money and half the cargo on your camels.
+                    Goods in your pack are safe.</p>
+                <form method="post" action="{{ url_for('action') }}">
+                    <input type="hidden" name="return_to" value="{{ active_page }}">
+                    <button type="submit" name="action" value="RoadFight">Fight</button>
+                    {% if encounter.toll is not none %}
+                        <button type="submit" name="action" value="RoadPay">Pay {{ encounter.toll | money }}</button>
+                    {% endif %}
+                    <button type="submit" name="action" value="RoadFlee">Flee ({{ flee_chance }}% to escape unharmed)</button>
+                </form>
             </div>
         {% endif %}
 
@@ -170,5 +341,23 @@ Renders a <select> that restores the last submitted value from last_form.
 
     </div>
 
+    <script>
+        // After an action the page reloads; come back to where you were.
+        (function () {
+            var page = {{ active_page | tojson }};
+            var saved = JSON.parse(sessionStorage.getItem("scroll") || "null");
+            sessionStorage.removeItem("scroll");
+            if (saved && saved.page === page) {
+                window.scrollTo(0, saved.y);
+            }
+            document.addEventListener("submit", function (event) {
+                var target = event.target.querySelector("[name=return_to]");
+                sessionStorage.setItem("scroll", JSON.stringify({
+                    page: target ? target.value : page,
+                    y: window.scrollY
+                }));
+            });
+        })();
+    </script>
 </body>
 </html>

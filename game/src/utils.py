@@ -1,5 +1,10 @@
+from .data import CITIES, price_trend
 from .items import get_template
 from .stats import merge_stats, derive_stats_from_base
+from .world import get_rep
+
+MAX_TRADE_BONUS = 0.30
+
 
 def get_equipment_bonus_stats(player):
     bonus = {}
@@ -7,7 +12,7 @@ def get_equipment_bonus_stats(player):
     equipment = player.get("equipment", {})
     owned_items = player.get("owned_items", {})
 
-    for slot, instance_id in equipment.items():
+    for instance_id in equipment.values():
         if not instance_id:
             continue
 
@@ -20,31 +25,44 @@ def get_equipment_bonus_stats(player):
             continue
 
         for source in [template.get("base_stats", {}), item.get("bonus_stats", {})]:
-            for stat, value in source.items():
-                bonus[stat] = bonus.get(stat, 0) + value
+            bonus = merge_stats(bonus, source)
 
     return bonus
 
+
 def compute_total_stats(player):
-    base_stats = player.get("base_stats", {})
-    derived_stats = derive_stats_from_base(base_stats)
-    starting_total = merge_stats(base_stats, derived_stats)
+    # Equipment goes in first so vitality, agility and so on from gear count
+    # towards max health, hit chance and dodge chance.
+    total = merge_stats(player.get("base_stats", {}), get_equipment_bonus_stats(player))
+    return merge_stats(total, derive_stats_from_base(total))
 
-    equipment_bonus = get_equipment_bonus_stats(player)
-    total = merge_stats(starting_total, equipment_bonus)
-
-    return total
 
 def get_trade_bonus(player):
-    base_stats = player.get("base_stats", {})
-    intellect = base_stats.get("intellect", 0)
-    reputation = player.get("reputation", 0)
+    """Depends on the city: good standing there means better prices."""
+    intellect = compute_total_stats(player).get("intellect", 0)
+    standing = max(0, get_rep(player["id"], player["city"]))
     trade_xp = player.get("trade_xp", 0)
 
     intellect_bonus = intellect * 0.005          # 0.5% per point
-    reputation_bonus = reputation * 0.003        # 0.3% per point
+    standing_bonus = standing * 0.003            # 0.3% per point
     trade_xp_bonus = (trade_xp // 10) * 0.002    # 0.2% per 10 XP
 
-    total_bonus = intellect_bonus + reputation_bonus + trade_xp_bonus
+    return min(intellect_bonus + standing_bonus + trade_xp_bonus, MAX_TRADE_BONUS)
 
-    return min(total_bonus, 0.30)  # cap at 30%
+
+def get_market(player):
+    """Prices this player gets in their current city."""
+    bonus = get_trade_bonus(player)
+    market = {}
+
+    for good, base in CITIES[player["city"]].items():
+        buy = max(2, round(base["buy"] * (1 - bonus)))
+        sell = max(1, round(base["sell"] * (1 + bonus)))
+        # SELL_FACTOR keeps these apart; the min() only guards against rounding.
+        market[good] = {
+            "buy": buy,
+            "sell": min(sell, buy - 1),
+            "trend": price_trend(player["city"], good),
+        }
+
+    return market

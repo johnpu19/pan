@@ -1,4 +1,5 @@
 from .items import get_template
+from .money import format_money
 
 
 def equip_item(player, instance_id):
@@ -94,7 +95,7 @@ def sell_item(player, instance_id):
 
     del player["owned_items"][instance_id]
 
-    return True, f"Sold {template['name']} for {sell_price} gold."
+    return True, f"Sold {template['name']} for {format_money(sell_price)}."
 
 
 def drop_item(player, instance_id):

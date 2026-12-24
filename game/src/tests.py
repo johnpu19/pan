@@ -13,6 +13,7 @@ _test_data = tempfile.TemporaryDirectory()
 os.environ["CARAVANS_DATA"] = _test_data.name
 
 from .actions import handle_action
+from .caravan import goods_owned
 from .caravanserai import at_halfway, get_inn
 from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
@@ -279,6 +280,51 @@ class EconomyTests(GameTest):
             _, player = handle_action("Continue Travel", player)
         _, player = handle_action("Buy", player, "Dates", 10)
         self.assertEqual(get_rep("a", "baghdad"), 4)
+
+    def test_buy_max_fills_pack_and_camels(self):
+        player = new_player()
+        player.update(gold=5000)
+        player["caravan"] = {"camels": 2, "cargo": {"Silk": 5}}
+        player["trade_inventory"]["Dates"] = 3
+        _, player = handle_action("BuyMax", player, "Spices")
+        self.assertEqual(player["trade_inventory"]["Spices"], 7)
+        self.assertEqual(player["caravan"]["cargo"], {"Silk": 5, "Spices": 15})
+        gold = player["gold"]
+        self.assertIn("full", handle_action("BuyMax", player, "Spices")[0])
+        self.assertEqual(player["gold"], gold)
+
+    def test_buy_max_stops_at_the_money(self):
+        for good in CITIES["baghdad"]:
+            for gold in (50, 333, 1000):
+                execute("DELETE FROM price_state")
+                execute("DELETE FROM reputation")
+                player = new_player()
+                player.update(gold=gold)
+                player["caravan"]["camels"] = 30
+                _, player = handle_action("BuyMax", player, good)
+                self.assertGreater(goods_owned(player, good), 0)
+                self.assertGreaterEqual(player["gold"], 0)
+                # One more would cost more than what is left.
+                if goods_owned(player, good) < 310:
+                    execute("DELETE FROM price_state")
+                    execute("DELETE FROM reputation")
+                    again = new_player()
+                    again.update(gold=gold)
+                    again["caravan"]["camels"] = 30
+                    message, _ = handle_action(
+                        "Buy", again, good, goods_owned(player, good) + 1)
+                    self.assertIn("You need", message)
+
+    def test_buy_max_refusals(self):
+        player = new_player()
+        self.assertIn("Invalid item", handle_action("BuyMax", player, "junk")[0])
+        self.assertIn("No souq sells", handle_action("BuyMax", player, "Robes")[0])
+        player["gold"] = 1
+        self.assertIn("You need", handle_action("BuyMax", player, "Silk")[0])
+        self.assertEqual(player["gold"], 1)
+        on_road = on_the_road(new_player())
+        on_road["travel"]["encounter"] = None
+        self.assertIn("while traveling", handle_action("BuyMax", on_road, "Silk")[0])
 
     def test_sell_all_empties_pack_and_camels(self):
         player = new_player()
@@ -1469,6 +1515,10 @@ class StartScreenTests(WebTest):
         for text in ("Level 6, Mosul", "Level 2, Aleppo", "Last played: never"):
             self.assertIn(text, html)
         self.assertEqual(html.count("1970"), 2)
+
+    def test_buy_max_is_on_both_souqs(self):
+        for path in ("/", "/market"):
+            self.assertIn('value="BuyMax"', self.page(path))
 
     def test_a_traveling_character_shows_the_road(self):
         self.change(lambda player: at_inn_site(player))

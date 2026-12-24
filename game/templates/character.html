@@ -36,6 +36,7 @@
                             {% set template = ITEM_TEMPLATES[player.owned_items[item_id].template_id] %}
 
                             {{ icon(template) }} {{ template.name }}
+{% set sharp = player.owned_items[item_id].sharp %}{% if sharp %}(sharp for {{ sharp }} more fight{{ "s" if sharp != 1 }}){% endif %}
 
                             {% if template.base_stats %}
                                 (

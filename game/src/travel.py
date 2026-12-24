@@ -5,7 +5,7 @@ from .levels import ESCORT_LEVEL, add_xp
 from .map import MAP
 from .money import format_money
 from .player import DEFAULT_TRAVEL, DEFAULT_VISIT
-from .roads import effective_danger
+from .roads import MIN_DANGER, effective_danger
 from .rooms import SWIFT_DAYS
 from .stolen import pick_up_goods
 from .travel_events import roll_travel_event
@@ -22,6 +22,8 @@ def get_available_destinations(player):
         if player["level"] < route.get("min_level", 1):
             continue
         danger, offset = effective_danger(player["city"], city_id)
+        if player["visit"]["guide"] == city_id and danger > MIN_DANGER:
+            danger, offset = danger - 1, offset - 1
         distance = route["distance"]
         if player["swift_journey"]:
             distance = max(1, distance - SWIFT_DAYS)

@@ -5,7 +5,7 @@ from .enemies import ENEMY_GENERATORS, LOOT_TABLES, foe_first, the_foe, with_art
 from .items import create_item_instance, get_template
 from .levels import add_xp
 from .money import format_money
-from .utils import compute_total_stats
+from .utils import compute_total_stats, equipped_weapon
 
 
 @dataclass
@@ -61,6 +61,9 @@ def fight(player, enemy_name, enemy_health_factor=1, enemy=None):
     enemy.health = round(enemy.health * enemy_health_factor)
 
     stats = compute_total_stats(player)
+    weapon = equipped_weapon(player)
+    if weapon and weapon.get("sharp"):
+        weapon["sharp"] -= 1  # after the stats, so this fight still counts
     result = FightResult(won=False, enemy=enemy.name)
     log = result.log
     foe = the_foe(enemy.name)

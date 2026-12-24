@@ -1,6 +1,17 @@
 import random
 
-from .activities import buy_round, give_alms, listen, read_letters, visit_hammam
+from .activities import (
+    ask_about_bandit,
+    buy_round,
+    give_alms,
+    haggle_price,
+    haggle_toll,
+    hire_guide,
+    listen,
+    read_letters,
+    sharpen,
+    visit_hammam,
+)
 from .caravan import (
     add_goods,
     buy_camel,
@@ -47,6 +58,7 @@ from .prices import move_price, percent_from_normal, trade_total
 from .stolen import pick_up_goods
 from .travel import continue_travel, start_travel
 from .utils import compute_total_stats, normal_prices
+from .warehouse import warehouse_store, warehouse_take
 from .world import earn_rep, record_event
 
 TRAINABLE_SKILLS = ["strength", "agility", "vitality", "intellect"]
@@ -69,6 +81,13 @@ CITY_ONLY_ACTIONS = {
     "GiveAlms": "give alms",
     "Hammam": "visit a hammam",
     "ReadLetters": "read in the library",
+    "Sharpen": "visit a bladesmith",
+    "Haggle": "haggle in a khan",
+    "WarehouseStore": "use a warehouse",
+    "WarehouseTake": "use a warehouse",
+    "BridgeToll": "haggle over the bridge toll",
+    "AskBandit": "ask around in a tavern",
+    "HireGuide": "hire a guide",
     "TakeContract": "take a contract",
     "HandOver": "hand over goods",
     "PickUp": "pick up goods",
@@ -365,6 +384,20 @@ def _perform(action, player, item_name, quantity, destination):
         return visit_hammam(player)
     if action == "ReadLetters":
         return read_letters(player, item_name)
+    if action == "Sharpen":
+        return sharpen(player)
+    if action == "Haggle":
+        return haggle_price(player, item_name)
+    if action == "WarehouseStore":
+        return warehouse_store(player, item_name, quantity)
+    if action == "WarehouseTake":
+        return warehouse_take(player, item_name, quantity)
+    if action == "BridgeToll":
+        return haggle_toll(player)
+    if action == "AskBandit":
+        return ask_about_bandit(player, item_name)
+    if action == "HireGuide":
+        return hire_guide(player, item_name)
     if action == "TakeContract":
         return take_contract(player, item_name)
     if action == "HandOver":

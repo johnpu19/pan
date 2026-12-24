@@ -46,6 +46,7 @@ from .roads import (
     effective_danger,
     get_danger_offset,
 )
+from .warehouse import warehouse_goods
 from .world import change_rep, get_rep, recent_events, record_event, rep_tier, road_id
 
 
@@ -1933,6 +1934,204 @@ class ActivityTests(ContractTest):
             self.assertIn("while traveling", self.act(action, "mosul"))
 
 
+class CityActivityTests(ContractTest):
+    """What only Damascus, Aleppo and Mosul offer."""
+
+    def setUp(self):
+        super().setUp()
+        self.player.update(gold=500, level=3)
+
+    def go(self, city):
+        self.player["city"] = city
+
+    def dice(self, roll):
+        return patch("src.activities._dice.randint", return_value=roll)
+
+    def test_only_in_their_own_city_and_never_while_traveling(self):
+        homes = {"Sharpen": "damascus", "Haggle": "aleppo", "WarehouseStore": "aleppo",
+                 "WarehouseTake": "aleppo", "BridgeToll": "mosul", "AskBandit": "mosul",
+                 "HireGuide": "mosul"}
+        for action, home in homes.items():
+            for city in set(MAP) - {home}:
+                self.go(city)
+                before = normalize_player(self.player)
+                self.assertIn(MAP[home]["name"], self.act(action, "Silk"))
+                self.assertEqual(self.player, before)
+            traveler = on_the_road(new_player())
+            traveler["travel"]["encounter"] = None
+            self.assertIn("while traveling", handle_action(action, traveler, "Silk")[0])
+
+    # Damascus
+
+    def test_a_sharp_weapon_lasts_three_fights(self):
+        self.go("damascus")
+        self.assertIn("Equip a weapon first", self.act("Sharpen"))
+        self.player = give_and_equip(self.player, "iron_scimitar")
+        dull = compute_total_stats(self.player)
+        self.assertIn("next 3 fights", self.act("Sharpen"))
+        self.assertEqual(self.player["gold"], 480)
+        self.assertIn("already been", self.act("Sharpen"))
+        for _ in range(3):
+            sharp = compute_total_stats(self.player)
+            self.assertEqual(sharp["damage_min"], dull["damage_min"] + 2)
+            self.assertEqual(sharp["damage_max"], dull["damage_max"] + 2)
+            self.player["current_health"] = 100
+            self.act("Fight", "Ayyar")
+        self.assertEqual(compute_total_stats(self.player), dull)
+
+    def test_sharpness_counts_in_the_fight_itself_and_on_the_road(self):
+        player = give_and_equip(self.player, "iron_scimitar")
+        weapon = player["owned_items"][player["equipment"]["weapon"]]
+        best = {}
+        for sharp in (0, 1):
+            weapon["sharp"] = sharp
+            with patch("src.combat.random.randint", side_effect=lambda low, high: high if high < 50 else 50):
+                result = fight(on_the_road(normalize_player(player)), "Desert Bandit")
+            best[sharp] = result.best_hit
+        self.assertEqual(best[1], best[0] + 2)
+
+    def test_sharpening_belongs_to_the_weapon_and_does_not_stack(self):
+        self.go("damascus")
+        self.player = give_and_equip(self.player, "iron_scimitar")
+        first = self.player["equipment"]["weapon"]
+        self.act("Sharpen")
+        self.player["visit"]["sharpened"] = False
+        self.assertIn("as sharp as it gets", self.act("Sharpen"))
+        self.player["owned_items"][first]["sharp"] = 1
+        self.act("Sharpen")
+        self.assertEqual(self.player["owned_items"][first]["sharp"], 3)
+        self.player = give_and_equip(self.player, "rusty_dagger")
+        with patch("src.combat.random.randint", return_value=50):
+            self.act("Fight", "Ayyar")
+        self.assertEqual(self.player["owned_items"][first]["sharp"], 3)
+
+    # Aleppo
+
+    def test_haggling_raises_one_selling_price_for_this_visit(self):
+        self.go("aleppo")
+        before = get_market(self.player)
+        with self.dice(60):
+            self.assertIn("10% more", self.act("Haggle", "Incense"))
+        after = get_market(self.player)
+        self.assertEqual(after["Incense"]["sell"], round(before["Incense"]["sell"] * 1.1))
+        for good in GOODS:
+            self.assertEqual(after[good]["buy"], before[good]["buy"])
+            if good != "Incense":
+                self.assertEqual(after[good], before[good])
+        self.assertEqual(get_market({**self.player, "city": "mosul"}),
+                         get_market({**new_player(), "city": "mosul"}))
+        self.assertIn("already haggled", self.act("Haggle", "Silk"))
+        self.walk_to("mosul")
+        self.assertIsNone(self.player["visit"]["haggle"])
+
+    def test_haggling_can_fail_and_costs_only_the_try(self):
+        self.go("aleppo")
+        before = get_market(self.player)
+        self.assertIn("Choose a good", self.act("Haggle", "Robes"))
+        with self.dice(61):
+            self.assertIn("only laugh", self.act("Haggle", "Incense"))
+        self.assertEqual(get_market(self.player), before)
+        self.assertEqual(self.player["gold"], 500)
+
+    def test_haggling_never_makes_reselling_here_pay(self):
+        for step in range(0, 101, 20):
+            for good in GOODS:
+                self.player = new_player()
+                self.player.update(city="aleppo", gold=5000, trade_xp=step * 20)
+                self.player["caravan"]["camels"] = 2
+                normal = get_market(self.player)[good]["sell"]
+                self.player["visit"]["haggle"] = {"good": good, "won": True}
+                self.assertGreaterEqual(get_market(self.player)[good]["sell"], normal)
+                self.act("Buy", good, 20)
+                self.act("Sell", good, 20)
+                self.assertLess(self.player["gold"], 5000)
+                self.now += 30 * DAY
+
+    def test_warehouse(self):
+        self.go("aleppo")
+        self.player["trade_inventory"]["Silk"] = 9
+        self.assertIn("for 10 dirhams", self.act("WarehouseStore", "Silk", 4))
+        self.act("WarehouseStore", "Silk", 3)  # the fee is once per visit
+        self.assertEqual(self.player["gold"], 490)
+        self.assertEqual(warehouse_goods("a"), {"Silk": 7})
+        self.assertEqual(warehouse_goods("b"), {})
+        self.assertEqual(goods_owned(self.player, "Silk"), 2)
+        self.assertIn("only have 2 Silk", self.act("WarehouseStore", "Silk", 3))
+        self.now += 400 * DAY
+        self.assertIn("only have 7 Silk", self.act("WarehouseTake", "Silk", 8))
+        self.act("WarehouseTake", "Silk", 7)
+        self.assertEqual((goods_owned(self.player, "Silk"), warehouse_goods("a")), (9, {}))
+        self.assertEqual(self.player["gold"], 490)
+
+    def test_warehouse_limits(self):
+        self.go("aleppo")
+        self.player["caravan"] = {"camels": 3, "cargo": {"Dates": 25}}
+        self.assertIn("room for 20 more", self.act("WarehouseStore", "Dates", 21))
+        self.player["gold"] = 9
+        self.assertIn("costs 10 dirhams", self.act("WarehouseStore", "Dates", 20))
+        self.player["gold"] = 10
+        self.act("WarehouseStore", "Dates", 20)
+        self.player["trade_inventory"]["Spices"] = 10
+        self.player["caravan"]["cargo"] = {"Dates": 30}
+        self.assertIn("room for 0 more", self.act("WarehouseTake", "Dates", 1))
+        delete_save("a")
+        self.assertEqual(warehouse_goods("a"), {})
+
+    # Mosul
+
+    def test_the_tavern_tells_the_truth_about_a_bandit(self):
+        self.go("mosul")
+        for trait in TRAITS:
+            put_bandit(road="baghdad-mosul", trait=trait)
+            bandit = living_bandits()[0]
+            self.player["visit"]["tavern"] = None
+            self.act("AskBandit", str(bandit["id"]))
+            told = self.player["visit"]["tavern"]
+            enemy = bandit_enemy(bandit["name"], trait)
+            for text in ("between Baghdad and Mosul", trait, f"take {enemy.max_health} damage",
+                         f"{enemy.damage_min} to {enemy.damage_max}", "no stolen goods"):
+                self.assertIn(text, told)
+        self.assertIn("already asked", self.act("AskBandit", str(bandit["id"])))
+        bandit_takes(bandit["id"], "b", {"Silk": 6})
+        self.player["visit"]["tavern"] = None
+        self.assertIn("Nobody here knows", self.act("AskBandit", "999"))
+        self.act("AskBandit", str(bandit["id"]))
+        self.assertIn("hiding 6 stolen goods", self.player["visit"]["tavern"])
+
+    def test_a_guide_makes_only_the_next_journey_safer(self):
+        self.go("mosul")
+        before = effective_danger("mosul", "aleppo")
+        self.assertIn("instead of 3", self.act("HireGuide", "aleppo"))
+        self.assertEqual(self.player["gold"], 485)
+        self.assertIn("already hired", self.act("HireGuide", "baghdad"))
+        self.assertEqual(effective_danger("mosul", "aleppo"), before)  # others see no change
+        _, elsewhere = handle_action("Travel", normalize_player(self.player), destination="baghdad")
+        self.assertEqual(elsewhere["travel"]["danger"], 2)
+        _, guided = handle_action("Travel", normalize_player(self.player), destination="aleppo")
+        self.assertEqual(guided["travel"]["danger"], 2)
+        self.walk_to("aleppo")
+        self.assertIsNone(self.player["visit"]["guide"])
+
+    def test_no_guide_where_none_is_needed_or_the_road_is_closed(self):
+        self.go("mosul")
+        change_danger_offset("baghdad-mosul", -1)
+        self.assertIn("as safe as it gets", self.act("HireGuide", "baghdad"))
+        self.player["level"] = 1
+        self.assertIn("No guide knows", self.act("HireGuide", "damascus"))
+        self.player["gold"] = 14
+        self.assertIn("costs 15", self.act("HireGuide", "aleppo"))
+        self.assertIsNone(self.player["visit"]["guide"])
+
+    def test_bridge_toll(self):
+        for roll, gold in ((60, 510), (61, 500)):
+            self.player = new_player()
+            self.player.update(gold=500, city="mosul")
+            with self.dice(roll):
+                self.act("BridgeToll")
+                self.assertIn("already haggled", self.act("BridgeToll"))
+            self.assertEqual(self.player["gold"], gold)
+
+
 class LevelTests(GameTest):
     def test_levels_unlock_camels_escorts_and_desert_track(self):
         player = new_player()
@@ -2498,6 +2697,32 @@ class PageTests(WebTest):
             self.assertIn("The souq in Aleppo pays you", html)
             self.assertNotIn('value="ReadLetters"', html)
             self.assertNotIn('value="GiveAlms"', self.page("/city?place=gate"))
+
+    def test_each_city_shows_only_its_own_activities(self):
+        homes = {
+            "baghdad": ("ReadLetters",),
+            "damascus": ("Sharpen",),
+            "aleppo": ("Haggle", "WarehouseStore", "WarehouseTake"),
+            "mosul": ("AskBandit", "HireGuide", "BridgeToll"),
+        }
+        self.change(lambda player: player.update(give_and_equip(player, "iron_scimitar")))
+        self.change(lambda player: player["trade_inventory"].update(Silk=2))
+        with transaction(self.database):
+            save_id = execute("SELECT id FROM saves").fetchone()[0]
+            execute("INSERT INTO warehouse_goods VALUES (?, 'Dates', 3)", (save_id,))
+        for city in homes:
+            self.change(lambda player: player.update(city=city))
+            html = self.page("/city?place=special")
+            for home, actions in homes.items():
+                for action in actions:
+                    self.assertEqual(f'value="{action}"' in html, home == city, (city, action))
+        self.assertIn("In the warehouse in Aleppo: 3 Dates.", self.page("/caravan"))
+
+    def test_a_sharp_weapon_shows_on_the_character_page(self):
+        self.change(lambda player: player.update(give_and_equip(player, "iron_scimitar")))
+        self.assertNotIn("sharp for", self.page("/character"))
+        self.change(lambda player: player["owned_items"][player["equipment"]["weapon"]].update(sharp=1))
+        self.assertIn("(sharp for 1 more fight)", self.page("/character"))
 
     def test_only_baghdad_has_a_reading_room(self):
         self.assertIn("Reading room", self.page("/city?place=special"))

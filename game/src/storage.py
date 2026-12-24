@@ -70,6 +70,13 @@ SCHEMA = (
         quantity  INTEGER NOT NULL,
         PRIMARY KEY (city_id, player_id, good)
     )""",
+    # Goods in Aleppo's public warehouse, see warehouse.py.
+    """CREATE TABLE IF NOT EXISTS warehouse_goods (
+        player_id TEXT NOT NULL,
+        good      TEXT NOT NULL,
+        quantity  INTEGER NOT NULL,
+        PRIMARY KEY (player_id, good)
+    )""",
     # Accepted contracts only, see contracts.py. city_id gave the contract.
     """CREATE TABLE IF NOT EXISTS contracts (
         player_id   TEXT NOT NULL,
@@ -199,6 +206,7 @@ def delete_save(save_id):
     execute("DELETE FROM people_met WHERE player_id = ?", (save_id,))
     execute("DELETE FROM contracts WHERE player_id = ?", (save_id,))
     execute("DELETE FROM stolen_goods WHERE player_id = ?", (save_id,))
+    execute("DELETE FROM warehouse_goods WHERE player_id = ?", (save_id,))
     execute("DELETE FROM waiting_goods WHERE player_id = ?", (save_id,))
     execute("DELETE FROM caravanserai_rooms WHERE player_id = ?", (save_id,))
     execute("DELETE FROM caravanserais WHERE player_id = ?", (save_id,))

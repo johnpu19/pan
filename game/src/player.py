@@ -36,6 +36,12 @@ DEFAULT_VISIT = {
     "alms": False,
     "hammam": False,
     "library": None,
+    "sharpened": False,
+    "haggle": None,  # {"good", "won"}
+    "warehouse": False,  # the fee is paid
+    "toll": None,  # "won" or "lost"
+    "tavern": None,
+    "guide": None,  # the city the guide leads to
 }
 
 DEFAULT_PLAYER = {

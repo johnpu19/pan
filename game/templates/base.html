@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta charset="UTF-8">
     <title>Caravans of Baghdad</title>
     <style>
@@ -354,6 +355,90 @@
         /* ── Page wrapper ── */
         .page {
             padding: 20px;
+        }
+
+        /* ── Phone width ── */
+        @media (max-width: 760px) {
+            .topbar {
+                flex-wrap: wrap;
+                gap: 6px 20px;
+                padding: 8px 12px;
+            }
+
+            .topbar-stats {
+                flex-wrap: wrap;
+                gap: 4px 14px;
+            }
+
+            .nav {
+                overflow-x: auto;
+            }
+
+            .nav a {
+                flex: 1 0 auto;
+                padding: 12px 10px;
+                text-align: center;
+            }
+
+            .strip {
+                padding: 6px 12px;
+                white-space: normal;
+            }
+
+            .page {
+                padding: 12px;
+            }
+
+            .home .map-panel,
+            .home .city-panel {
+                flex: 1 1 100%;
+                min-width: 0;
+                box-sizing: border-box;
+            }
+
+            .city-panel th,
+            .city-panel td {
+                white-space: normal;
+            }
+
+            /* World map: bigger words, and no legend that nobody could read. */
+            .city-name {
+                font-size: 24px;
+            }
+
+            .city-name.above {
+                transform: translateY(-6px);
+            }
+
+            .city-name.below {
+                transform: translateY(6px);
+            }
+
+            .route-info {
+                font-size: 18px;
+            }
+
+            .route-info.below {
+                transform: translateY(12px);
+            }
+
+            .legend {
+                display: none;
+            }
+
+            .city-columns {
+                grid-template-columns: minmax(0, 1fr);
+            }
+
+            .place text {
+                font-size: 25px;
+            }
+
+            .page button,
+            .page select,
+            .page input[type="number"] {
+                min-height: 40px;
+            }
         }
     </style>
 {% macro offset_label(offset) %}{% if offset > 0 %} (+{{ offset }}){% elif offset < 0 %} ({{ offset }}){% endif %}{% endmacro %}

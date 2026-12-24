@@ -2270,6 +2270,10 @@ class PageTests(WebTest):
         self.assertIn("Something in people.toml needs fixing", html)
         self.assertIn("Notice board", html)
 
+    def test_every_page_is_set_up_for_phones(self):
+        for path in ("/", "/city", "/character", "/caravan", "/start"):
+            self.assertIn('name="viewport"', self.page(path), path)
+
     def test_unknown_places_just_show_the_map(self):
         for path in ("/city?place=palace", "/city?place="):
             self.assertIn("Click a place on the map", self.page(path))

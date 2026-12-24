@@ -133,8 +133,9 @@
             {% if is_current %}🏛{% elif is_travel_dst %}⟶{% else %}🏰{% endif %}
         </text>
     
-        <!-- City name label -->
-        {% set label_y = cy + 30 if cy < 160 else cy - 22 %} <text x="{{ cx }}" y="{{ label_y }}" text-anchor="middle"
+        <!-- City name label, on the side away from the roads -->
+        {% set side = "above" if cy < 160 else "below" %}
+        {% set label_y = cy - 36 if cy < 160 else cy + 32 %} <text class="city-name {{ side }}" x="{{ cx }}" y="{{ label_y }}" text-anchor="middle"
             font-size="12" font-family="Georgia,serif" fill="{% if is_current %}#3e2f1c{% else %}#5a4020{% endif %}"
             font-weight="{% if is_current %}bold{% else %}normal{% endif %}" style="pointer-events:none; user-select:none">
             {{ city_data.name }}
@@ -150,7 +151,7 @@
             <!-- Route info tooltip on reachable cities -->
             {% if is_reachable %}
             {% set route = available_destinations[city_id] %}
-            {% set info_y = cy + 44 if cy < 160 else cy - 36 %} <text x="{{ cx }}" y="{{ info_y }}" text-anchor="middle"
+            {% set info_y = cy - 22 if cy < 160 else cy + 46 %} <text class="route-info {{ side }}" x="{{ cx }}" y="{{ info_y }}" text-anchor="middle"
                 font-size="9" font-family="Georgia,serif" fill="#7a5c20" style="pointer-events:none; user-select:none">
                 {{ route.distance }}d · danger {{ route.danger }}{{ offset_label(route.danger_offset) }}
                 </text>
@@ -158,12 +159,14 @@
                 {% endfor %}
     
                 <!-- ── Legend ── -->
+                <g class="legend">
                 <circle cx="16" cy="310" r="6" fill="#c8942a" stroke="#3e2f1c" stroke-width="1.5" />
                 <text x="26" y="314" font-size="9" font-family="Georgia,serif" fill="#3e2f1c">You are here</text>
                 <circle cx="100" cy="310" r="6" fill="#fff8dc" stroke="#8b6914" stroke-width="1.5" />
                 <text x="110" y="314" font-size="9" font-family="Georgia,serif" fill="#3e2f1c">Can travel</text>
                 <circle cx="175" cy="310" r="6" fill="#d4bc7a" stroke="#a08040" stroke-width="1" />
                 <text x="185" y="314" font-size="9" font-family="Georgia,serif" fill="#3e2f1c">Not connected</text>
+                </g>
     </svg>
     
     <!-- Hidden travel forms — submitted by JS when a city is clicked -->

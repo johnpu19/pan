@@ -1,0 +1,222 @@
+# The nights on the road. Edit this file, save it, and it counts from the next
+# campfire on. Open the page /camp to see whether something is wrong in here.
+# The game goes on with every scene that is right.
+#
+# A scene needs:
+#   title    must be unique. The game remembers seen scenes by their title.
+#   kind     story, stranger, quiet or strange. Strange ones are rarer.
+#   text     what happens that night
+#   journal  what the journal says about it, in the past tense, so that it fits
+#            after a name: "listened to ..." becomes "Jan listened to ..."
+#
+# A scene can use what is true in the game right now:
+#   when       one of the lines below
+#   otherwise  the text for nights when that is not true. Needed with every
+#              "when", because no scene comes back before all others were seen.
+#
+#   when                 it is true if                              extra words
+#   any                  always (this is the default)
+#   bandit on this road  a named bandit lives on this road          {bandit} {trait}
+#   road dangerous       this journey has danger 4 or 5
+#   price high           a price somewhere is above normal          {good} {price_city} {percent}
+#   price low            a price somewhere is below normal          {good} {price_city} {percent}
+#   you won              you won your last fight                    {enemy}
+#   you lost             you lost your last fight                   {enemy}
+#   carrying goods       there are goods on your camels             {good} {quantity}
+#
+# {name}, {road}, {from}, {to} and {danger} work in every text.
+# "otherwise", "result" and "journal" can use only those five.
+#
+# A scene can have an effect. All of them are small, and none is fine too:
+#   effect = "rumour"     adds one true rumour to the text
+#   effect = "standing"   +1 standing in the city you are going to
+#   effect = "item"       with item = "Copper Ring", or another item's name
+#
+# A scene can have 2 or 3 choices instead, each with its own effect or none:
+#   [[scene.choice]]
+#   say      the words on the button
+#   result   what happens then
+#   journal  what the journal says, like above
+
+
+# ── Stories ──────────────────────────────────────────────────────────────
+
+[[scene]]
+title = "The merchant and the moon"
+kind = "story"
+text = "An old camel driver tells of a merchant who tried to sell the moon. He found a buyer, too. The buyer came back every month to complain that it was shrinking."
+journal = "heard the tale of the merchant who sold the moon"
+
+[[scene]]
+title = "The well that answered"
+kind = "story"
+text = "Someone tells of a well on the {road} that answers questions. A thirsty man asked it for water. The well said: 'Then why are you talking?'"
+journal = "laughed about a well that gave good advice"
+
+[[scene]]
+title = "A name in the dark"
+kind = "story"
+when = "bandit on this road"
+text = "The fire is kept low tonight. The drivers whisper about {bandit}, whose home is this very road. One says {bandit} was once an honest guide. Nobody knows what happened."
+otherwise = "The drivers trade stories about bandits. The bandits get taller with every cup, and by midnight one of them has three arms."
+journal = "sat close to the fire while the drivers told bandit stories"
+
+[[scene]]
+title = "The price of patience"
+kind = "story"
+when = "price high"
+text = "A trader draws numbers in the sand. In {price_city}, he says, {good} costs {percent}% more than normal. Then he wipes it all away. 'But I sold mine last week.'"
+otherwise = "A trader draws numbers in the sand. Prices are as they always are, he says, and sighs as if that were the saddest story of all."
+journal = "listened to a trader who drew prices in the sand"
+
+
+# ── Strangers ────────────────────────────────────────────────────────────
+
+[[scene]]
+title = "The hungry traveller"
+kind = "stranger"
+text = "A traveller in a torn cloak stops at the edge of the light. 'I smelled bread,' says the stranger, and looks at the ground."
+journal = "saw a hungry traveller at the edge of the light"
+
+  [[scene.choice]]
+  say = "Share your bread"
+  result = "The stranger eats slowly and leaves before dawn. In {to}, someone will speak kindly of you."
+  journal = "shared bread with a hungry traveller"
+  effect = "standing"
+
+  [[scene.choice]]
+  say = "Ask for news in return"
+  result = "'News I have more of than bread,' says the stranger."
+  journal = "traded bread for news with a hungry traveller"
+  effect = "rumour"
+
+  [[scene.choice]]
+  say = "Stay silent"
+  result = "After a while there is only the dark again."
+  journal = "let a hungry traveller walk on, and slept badly"
+
+[[scene]]
+title = "The ring seller"
+kind = "stranger"
+text = "A peddler sits down without asking and opens a box of copper rings. 'I will give you one,' the peddler says, 'if you can tell me something I have never heard.'"
+journal = "met a peddler with a box of copper rings"
+
+  [[scene.choice]]
+  say = "Tell of your travels"
+  result = "The peddler listens to the end, then counts on their fingers. 'Two things I had never heard. But I have only one ring to spare.'"
+  journal = "told a peddler a story and was given a copper ring"
+  effect = "item"
+  item = "Copper Ring"
+
+  [[scene.choice]]
+  say = "Let the peddler talk instead"
+  result = "It turns out that peddlers hear a lot."
+  journal = "let a peddler do the talking"
+  effect = "rumour"
+
+[[scene]]
+title = "The messenger"
+kind = "stranger"
+text = "A rider on a tired camel asks which way {to} lies. The letter in the rider's hand is late already."
+journal = "saw a messenger lose the way"
+
+  [[scene.choice]]
+  say = "Draw a map in the sand"
+  result = "The rider studies the lines, nods and is gone. In {to} they will hear who showed the way."
+  journal = "drew a map in the sand for a lost messenger"
+  effect = "standing"
+
+  [[scene.choice]]
+  say = "Offer a place by the fire"
+  result = "The rider sleeps for one hour, sitting up, and leaves with a smile."
+  journal = "gave a tired messenger an hour by the fire"
+
+[[scene]]
+title = "The other fire"
+kind = "stranger"
+when = "road dangerous"
+text = "On the next dune there is a second fire, and nobody who should be there. With danger {danger} on the {road}, that can mean anything."
+otherwise = "On the next dune there is a second fire. Someone over there is singing, badly and with great joy."
+journal = "watched another fire on the next dune"
+
+  [[scene.choice]]
+  say = "Walk over"
+  result = "A family of weavers, as nervous as you were. Soon everyone is laughing, and the talk turns to the road."
+  journal = "walked over to a strange fire and found a family of weavers"
+  effect = "rumour"
+
+  [[scene.choice]]
+  say = "Raise your hand and wait"
+  result = "A hand goes up over there as well. That is all, and it is enough."
+  journal = "greeted a stranger across the dunes without a word"
+
+  [[scene.choice]]
+  say = "Put out your own fire"
+  result = "You sit in the dark and watch. In the morning the other fire is cold, and there are only small footprints."
+  journal = "sat in the dark all night because of a fire on the next dune"
+
+[[scene]]
+title = "The young guard"
+kind = "stranger"
+when = "you won"
+text = "A young caravan guard has heard that you beat {enemy}. 'Were you afraid?' asks the guard, very quietly."
+otherwise = "A young caravan guard cannot sleep before the first real journey. 'Are you ever afraid out here?' asks the guard, very quietly."
+journal = "talked with a young guard who could not sleep"
+
+  [[scene.choice]]
+  say = "'Yes. Every time.'"
+  result = "The guard breathes out. 'Good,' says the guard, and is asleep in minutes."
+  journal = "told a young guard the truth about fear"
+
+  [[scene.choice]]
+  say = "'Never.'"
+  result = "The guard nods and does not believe a word of it. Neither do you."
+  journal = "told a young guard a brave lie"
+
+
+# ── Quiet moments ────────────────────────────────────────────────────────
+
+[[scene]]
+title = "Counting stars"
+kind = "quiet"
+text = "No wind tonight. You count stars until you lose your place, and start again with the brighter ones."
+journal = "counted stars and lost count twice"
+
+[[scene]]
+title = "The sleeping camel"
+kind = "quiet"
+when = "carrying goods"
+text = "One of the camels lies down against your back, {good} and all. It is warm, and it smells terrible, and you do not move until morning."
+otherwise = "Somebody's camel lies down against your back. It is warm, and it smells terrible, and you do not move until morning."
+journal = "slept against a camel, which was warm at least"
+
+[[scene]]
+title = "Sore hands"
+kind = "quiet"
+when = "you lost"
+text = "You turn your hands in the firelight. The fight with {enemy} is still in them. Someone hands you a cup of hot milk and asks nothing."
+otherwise = "You turn your hands in the firelight. The reins have left their marks. Someone hands you a cup of hot milk and asks nothing."
+journal = "drank hot milk by the fire and said little"
+
+[[scene]]
+title = "Something in the sand"
+kind = "quiet"
+text = "While you smooth the sand for your blanket, your fingers find cloth. An old robe, folded with care, left behind by someone long ago."
+journal = "found an old robe folded in the sand"
+effect = "item"
+item = "Cloth Robe"
+
+
+# ── Something strange ────────────────────────────────────────────────────
+
+[[scene]]
+title = "The caravan without a sound"
+kind = "strange"
+text = "Past midnight a long caravan crosses the far dunes. A hundred camels, a hundred lamps, and not one sound. In the morning you look for tracks. There are none."
+journal = "saw a caravan of lamps cross the dunes without a sound"
+
+[[scene]]
+title = "The humming dunes"
+kind = "strange"
+text = "The dunes begin to hum, low and long, like someone trying to remember a song. The camels lift their heads and listen. When it stops, you find that you know the ending."
+journal = "heard the dunes hum a song and knew how it ended"

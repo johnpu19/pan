@@ -23,6 +23,7 @@ SCHEMA = (
         data      TEXT
     )""",
     "CREATE INDEX IF NOT EXISTS events_city ON events(city_id, id DESC)",
+    "CREATE INDEX IF NOT EXISTS events_player ON events(player_id, id)",
     "CREATE INDEX IF NOT EXISTS events_road ON events(road_id, id DESC)",
     # half_points is 1 when half a point is saved up, see world.change_rep.
     """CREATE TABLE IF NOT EXISTS reputation (
@@ -76,6 +77,14 @@ SCHEMA = (
         good      TEXT NOT NULL,
         quantity  INTEGER NOT NULL,
         PRIMARY KEY (player_id, good)
+    )""",
+    # The player's own notes in the journal, see journal.py.
+    """CREATE TABLE IF NOT EXISTS journal_notes (
+        player_id  TEXT NOT NULL,
+        event_id   INTEGER NOT NULL,
+        note       TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (player_id, event_id)
     )""",
     # Accepted contracts only, see contracts.py. city_id gave the contract.
     """CREATE TABLE IF NOT EXISTS contracts (
@@ -207,6 +216,7 @@ def delete_save(save_id):
     execute("DELETE FROM contracts WHERE player_id = ?", (save_id,))
     execute("DELETE FROM stolen_goods WHERE player_id = ?", (save_id,))
     execute("DELETE FROM warehouse_goods WHERE player_id = ?", (save_id,))
+    execute("DELETE FROM journal_notes WHERE player_id = ?", (save_id,))
     execute("DELETE FROM waiting_goods WHERE player_id = ?", (save_id,))
     execute("DELETE FROM caravanserai_rooms WHERE player_id = ?", (save_id,))
     execute("DELETE FROM caravanserais WHERE player_id = ?", (save_id,))

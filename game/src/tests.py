@@ -16,6 +16,15 @@ os.environ["CARAVANS_DATA"] = _test_data.name
 from .actions import handle_action, healer_cost
 from .activities import best_trade, rumours
 from .bandits import NAMES, TRAITS, bandit_enemy, bandit_on, living_bandits
+from . import journal as journal_module
+from .campfire import (
+    CONDITIONS as CAMP_CONDITIONS,
+    KIND_WEIGHTS,
+    can_camp,
+    load_scenes,
+    missing_to_camp,
+)
+from .camp_art import night_scene
 from .caravan import goods_owned, pack_free_space
 from .caravanserai import at_halfway, get_inn
 from .city_art import COLOURS, HEIGHT, PLACES, SPECIAL_NAMES, WIDTH, city_map
@@ -30,6 +39,7 @@ from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
 from .data import CITIES, GOODS, SPECIALTIES
 from .items import ITEM_TEMPLATES, create_item_instance
+from .journal import SENTENCES, TIER_WORDS, journal, journal_page, write_note
 from .levels import add_xp
 from .map import MAP
 from .money import format_money
@@ -2404,6 +2414,351 @@ class TalkTests(PeopleTest):
         self.assertEqual(talk(self.player, "Zaynab")["text"], "Who are you?")
 
 
+def scene_text(title, extra="", kind="quiet", text="Calm."):
+    return (f'[[scene]]\ntitle = "{title}"\nkind = "{kind}"\ntext = "{text}"\n'
+            f'journal = "slept"\n{extra}\n')
+
+
+CHOICE = '[[scene.choice]]\nsay = "Yes"\nresult = "Done."\njournal = "said yes"\n'
+
+
+class CampTest(BanditTest):
+    def setUp(self):
+        super().setUp()
+        put_bandit(road="aleppo-damascus")
+        self.player = new_player()
+        self.player.update(level=3, gold=500)
+
+    def file(self, text):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, "campfire.toml")
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(text)
+        patcher = patch("src.campfire.SCENES_FILE", path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def act(self, action, item_name=None, destination=None):
+        message, self.player = handle_action(
+            action, self.player, item_name, destination=destination)
+        return message
+
+    def step(self, days=1):
+        with quiet_road(), patch("src.travel.roll_encounter", return_value=None):
+            for _ in range(days):
+                self.act("Continue Travel")
+
+    def on_day(self, day, start="mosul", end="aleppo"):
+        self.player["city"] = start
+        self.player["travel"] = normalize_player({})["travel"]
+        self.act("Travel", destination=end)
+        self.step(day)
+
+    def camp(self):
+        """Stop on a fresh journey and return tonight's scene."""
+        self.on_day(1)
+        self.assertEqual(self.act("MakeCamp"), "")
+        return self.player["travel"]["camp"]
+
+
+class CampfireFileTests(CampTest):
+    def test_the_shipped_scenes(self):
+        scenes, problems = load_scenes()
+        self.assertEqual(problems, [])
+        self.assertEqual(len(scenes), 15)
+        self.assertEqual({s["kind"] for s in scenes}, set(KIND_WEIGHTS))
+        for scene in scenes:
+            self.assertEqual(len(scene.get("choice", [])) in (2, 3), scene["kind"] == "stranger")
+            for text in [scene["text"], scene.get("otherwise", "")]:
+                self.assertLessEqual(len(text), 260)
+
+    def test_every_scene_plays_with_and_without_its_condition(self):
+        everything = {when: dict.fromkeys(words, "X") for when, words in CAMP_CONDITIONS.items()}
+        for facts in (everything, {"any": {}}):
+            self.player["campfires_seen"] = []
+            for _ in range(15):
+                with patch("src.campfire._facts", return_value=facts):
+                    camp = self.camp()
+                for text in [camp["text"], camp["journal"]] + [
+                    c[k] for c in camp["choices"] for k in ("say", "result", "journal")
+                ]:
+                    self.assertNotIn("{", text)
+
+    def test_the_file_explains_every_condition_and_word(self):
+        with open("campfire.toml", encoding="utf-8") as file:
+            help_text = "".join(line for line in file if line.startswith("#"))
+        for when, words in CAMP_CONDITIONS.items():
+            self.assertIn(f"#   {when} ", help_text)
+            for word in words | {"name", "road", "from", "to", "danger"}:
+                self.assertIn("{" + word + "}", help_text)
+
+    def test_mistakes_are_explained_and_the_rest_still_works(self):
+        for extra, problem in (
+            ('when = "full moon"', "full moon"),
+            ('when = "you won"', "otherwise"),
+            ('when = "you won"\notherwise = "{enemy}"', "{enemy} cannot be used"),
+            ('effect = "gold"', "effect must be one of"),
+            ('effect = "item"\nitem = "Magic Sword"', "no item called Magic Sword"),
+            (CHOICE, "2 or 3 choices"),
+            (CHOICE * 4, "2 or 3 choices"),
+            ('effect = "rumour"\n' + CHOICE * 2, "under a choice"),
+            (CHOICE + '[[scene.choice]]\nsay = "No"', "needs a result"),
+        ):
+            self.file(scene_text("Good") + scene_text("Bad", extra))
+            scenes, problems = load_scenes()
+            self.assertEqual([s["title"] for s in scenes], ["Good"])
+            self.assertIn(problem, " ".join(problems))
+            self.assertTrue(problems[0].startswith("Bad: "))
+        self.file(scene_text("A") + scene_text("A") + scene_text("B", kind="funny"))
+        self.assertEqual(len(load_scenes()[0]), 1)
+        self.assertEqual(len(load_scenes()[1]), 2)
+
+    def test_a_broken_file_costs_nothing(self):
+        self.file("[[scene]")
+        self.on_day(1)
+        self.assertIn("no scenes", self.act("MakeCamp"))
+        self.assertFalse(self.player["travel"]["camped"])
+
+
+class CampfireTests(CampTest):
+    def test_where_a_camp_is_possible(self):
+        for start, end in (("mosul", "aleppo"), ("baghdad", "damascus"), ("baghdad", "mosul")):
+            distance = MAP[start]["connections"][end]["distance"]
+            for day in range(distance):
+                self.on_day(day, start, end)
+                expected = distance >= 4 and day > 0 and not at_halfway(self.player)
+                self.assertEqual(can_camp(self.player), expected, (start, end, day))
+        self.assertIn("halfway", self.halfway_refusal())
+        self.assertIn("only make camp on the road", handle_action("MakeCamp", new_player())[0])
+
+    def halfway_refusal(self):
+        self.on_day(2)
+        return self.act("MakeCamp")
+
+    def test_only_once_per_journey(self):
+        self.camp()
+        self.step()
+        self.assertIsNone(self.player["travel"]["camp"])
+        self.step()
+        self.assertIn("already camped", self.act("MakeCamp"))
+        self.step()
+        self.assertFalse(self.player["travel"]["camped"])
+        self.on_day(1, "aleppo", "mosul")
+        self.assertTrue(can_camp(self.player))
+
+    def test_not_while_someone_blocks_the_road(self):
+        self.on_day(1)
+        self.player["travel"]["encounter"] = {"enemy": "Ayyar", "toll": 5}
+        self.assertFalse(can_camp(self.player))
+        self.assertIn("blocking", self.act("MakeCamp"))
+
+    def test_stopping_takes_no_time_and_skipping_costs_nothing(self):
+        self.on_day(1)
+        before = normalize_player(self.player)
+        self.file(scene_text("Calm"))
+        self.act("MakeCamp")
+        after = normalize_player(self.player)
+        self.assertEqual(after["travel"]["progress"], 1)
+        for key in set(before) - {"travel", "campfires_seen"}:
+            self.assertEqual(after[key], before[key])
+        self.assertEqual(self.player["travel"]["camp"]["result"], "")
+
+    def test_no_scene_comes_back_before_all_others_were_seen(self):
+        titles = {scene["title"] for scene in load_scenes()[0]}
+        last = None
+        for _ in range(4):
+            nights = [self.camp()["title"] for _ in range(15)]
+            self.assertEqual(set(nights), titles)
+            self.assertNotEqual(nights[0], last)
+            last = nights[-1]
+
+    def test_new_scenes_come_before_old_ones(self):
+        self.file(scene_text("Old"))
+        self.assertEqual([self.camp()["title"] for _ in range(2)], ["Old", "Old"])
+        self.file(scene_text("Old") + scene_text("New"))
+        self.assertEqual(self.camp()["title"], "New")
+
+    def test_scenes_use_the_real_game(self):
+        def night(when, text):
+            self.file(scene_text("S", f'when = "{when}"\notherwise = "No."', text=text))
+            return self.camp()["text"]
+
+        self.assertEqual(night("bandit on this road", "{bandit}"), "No.")
+        put_bandit(road="aleppo-mosul", trait="Quick")
+        self.assertEqual(night("bandit on this road", "{bandit} {trait}"), "Zahir the Grey Quick")
+        self.assertEqual(night("price high", "{good}"), "No.")
+        move_price("mosul", "Silk", 32)
+        self.assertEqual(night("price high", "{good} {percent} {price_city}"), "Silk 8 Mosul")
+        self.assertEqual(night("road dangerous", "{danger}"), "No.")
+        change_danger_offset("aleppo-mosul", 1)
+        self.assertEqual(night("road dangerous", "{danger} {road}"), "4 Syrian road")
+        self.assertEqual(night("carrying goods", "{good}"), "No.")
+        self.player["caravan"] = {"camels": 1, "cargo": {"Silk": 2, "Dates": 5}}
+        self.assertEqual(night("carrying goods", "{quantity} {good}"), "5 Dates")
+
+    def choice_scene(self, effect):
+        self.file(scene_text("S", CHOICE + effect + "\n" + CHOICE.replace("Yes", "No"),
+                             kind="stranger"))
+        return self.camp()
+
+    def test_choices_and_their_small_effects(self):
+        self.choice_scene('effect = "standing"')
+        self.assertIn("Choose one", self.act("CampChoice", "7"))
+        self.act("CampChoice", "0")
+        self.assertEqual((get_rep("a", "aleppo"), get_rep("a", "mosul")), (1, 0))
+        self.assertIn("nothing to decide", self.act("CampChoice", "0"))
+
+        self.choice_scene('effect = "item"\nitem = "Copper Ring"')
+        self.act("CampChoice", "0")
+        self.assertEqual([i["template_id"] for i in self.player["owned_items"].values()],
+                         ["copper_ring"])
+
+        self.choice_scene('effect = "rumour"')
+        true = [line for lines in rumours(self.player).values() for line in lines]
+        self.act("CampChoice", "0")
+        self.assertIn(self.player["travel"]["camp"]["result"].split("\n")[1], true)
+
+        before = normalize_player(self.player)
+        self.choice_scene('effect = "standing"')
+        self.act("CampChoice", "1")  # this one has no effect
+        self.assertEqual(self.player["travel"]["camp"]["result"], "Done.")
+        self.assertEqual(self.player["gold"], before["gold"])
+        self.assertEqual(get_rep("a", "aleppo"), 1)
+
+    def test_an_unanswered_stranger_is_remembered(self):
+        self.choice_scene("")
+        self.assertEqual(execute("SELECT COUNT(*) FROM events WHERE kind = 'camp'").fetchone()[0], 0)
+        self.step()
+        self.assertIn("slept", journal(self.player)[0]["text"])
+
+    def test_old_saves_get_the_new_fields(self):
+        old = normalize_player({"travel": {"active": True, "from": "mosul", "to": "aleppo",
+                                           "distance": 4, "progress": 1, "danger": 3,
+                                           "route_name": "Syrian road"}})
+        self.assertIsNone(missing_to_camp(old))
+        self.assertEqual(old["campfires_seen"], [])
+
+    def test_the_drawing_is_valid_for_every_kind(self):
+        for kind in KIND_WEIGHTS:
+            ElementTree.fromstring(f"<svg>{night_scene(kind)}</svg>")
+        self.assertEqual(len({night_scene(kind) for kind in KIND_WEIGHTS}), 3)
+
+
+class JournalTests(CampTest):
+    def text(self, number=0):
+        return journal(self.player)[number]["text"]
+
+    def walk(self, start, end):
+        self.on_day(MAP[start]["connections"][end]["distance"], start, end)
+
+    def test_one_paragraph_per_journey_newest_first(self):
+        self.act("Buy", "Dates")
+        self.walk("baghdad", "mosul")
+        self.act("Sell", "Dates")
+        self.walk("mosul", "aleppo")
+        self.assertEqual([e["title"] for e in journal(self.player)], [
+            "Journey 2: Mosul to Aleppo", "Journey 1: Baghdad to Mosul",
+            "Before the first journey"])
+        self.assertNotIn("\n", self.text())
+        self.assertIn("1 Dates", self.text(1))
+        self.assertIn("The story of Jan begins in Baghdad.", self.text(2))
+
+    def test_it_is_empty_at_first(self):
+        self.assertEqual(journal_page(self.player, 1), {"entries": [], "page": 1, "pages": 1})
+
+    def test_what_happens_on_the_road_is_told(self):
+        for won, word in ((True, "driven off"), (False, "100 dirhams|5 dinars")):
+            self.player["gold"] = 500
+            self.on_day(1)
+            self.player["travel"]["encounter"] = {"enemy": "Ayyar", "toll": 5}
+            with patch("src.encounters.fight", return_value=FightResult(won, enemy="Ayyar")):
+                self.act("RoadFight")
+            self.assertRegex(self.text(), word)
+            self.assertIn("yyar", self.text())
+        self.on_day(1)
+        self.player["travel"]["encounter"] = {"enemy": "Ayyar", "toll": 5}
+        self.act("RoadPay")
+        self.assertIn("5 dirhams", self.text())
+
+    def test_campfire_choices_are_told(self):
+        self.file(scene_text("S", CHOICE + CHOICE.replace("said yes", "said no"), kind="stranger"))
+        self.camp()
+        self.act("CampChoice", "1")
+        self.assertIn("said no", self.text())
+        self.assertNotIn("slept", self.text())
+
+    def test_a_stay_in_a_city_is_summed_up(self):
+        self.walk("baghdad", "mosul")
+        self.player["gold"] = 5000
+        for _ in range(3):
+            self.act("Buy", "Carpets")
+        self.act("GiveAlms")
+        with patch("src.actions.fight", return_value=FightResult(True, enemy="Ayyar")):
+            self.act("Fight", "Ayyar")
+            self.act("Fight", "Ayyar")
+        text = self.text()
+        for part in ("3 Carpets", "poor", "2 fights"):
+            self.assertIn(part, text)
+        self.assertEqual(text.count("Carpets"), 1)
+
+    def test_an_inn_is_told_once(self):
+        self.on_day(2)
+        for city in ("aleppo", "mosul"):
+            record_event("caravanserai", "Jan opened a caravanserai on the Syrian road.",
+                         player_id="a", city_id=city, data={"road_id": "aleppo-mosul"})
+        self.assertEqual(self.text().count("Halfway along the Syrian road"), 1)
+
+    def test_every_sentence_can_be_told(self):
+        words = {w: "X" for w in ("from", "to", "road", "did", "foe", "loss", "toll", "city",
+                                  "goods", "total", "count", "fights", "tier")}
+        teller = journal_module._Teller("Jan")
+        for kind, sentences in SENTENCES.items():
+            told = [teller.tell(kind, **words) for _ in sentences]
+            self.assertEqual(len(set(told)), len(sentences))
+            for text in told:
+                self.assertRegex(text, r"^[A-Z].*[.]$")
+        self.assertEqual(set(TIER_WORDS), {rep_tier(v) for v in range(-100, 101)})
+
+    def test_finished_pages_never_change(self):
+        for start, end in (("baghdad", "mosul"), ("mosul", "aleppo"), ("aleppo", "mosul")):
+            self.walk(start, end)
+        before = [(e["id"], e["title"], e["text"]) for e in journal(self.player)]
+        self.assertEqual(before, [(e["id"], e["title"], e["text"]) for e in journal(self.player)])
+        self.on_day(1, "mosul", "baghdad")
+        after = [(e["id"], e["title"], e["text"]) for e in journal(self.player)]
+        self.assertEqual(after[1:], before)
+        self.assertNotEqual(after[1][2], after[3][2])
+
+    def test_only_your_own_events(self):
+        record_event("alms", "Sara gave alms.", player_id="b", city_id="baghdad")
+        self.assertEqual(journal(self.player), [])
+
+    def test_notes(self):
+        self.walk("baghdad", "mosul")
+        entry = journal(self.player)[0]["id"]
+        self.assertTrue(write_note("a", entry, "  My first!\r\nReally. "))
+        self.assertEqual(journal(self.player)[0]["note"], "My first!\nReally.")
+        write_note("a", entry, "x" * 900)
+        self.assertEqual(len(journal(self.player)[0]["note"]), 500)
+        self.assertFalse(write_note("b", entry, "Not mine"))
+        self.assertFalse(write_note("a", 9999, "Nowhere"))
+        self.assertFalse(write_note("a", None, "Nowhere"))
+        write_note("a", entry, " ")
+        self.assertEqual(execute("SELECT COUNT(*) FROM journal_notes").fetchone()[0], 0)
+        write_note("a", entry, "Again")
+        delete_save("a")
+        self.assertEqual(execute("SELECT COUNT(*) FROM journal_notes").fetchone()[0], 0)
+
+    def test_pages(self):
+        for _ in range(6):
+            self.walk("baghdad", "mosul")
+            self.walk("mosul", "baghdad")
+        self.assertEqual(len(journal_page(self.player, 1)["entries"]), 10)
+        last = journal_page(self.player, 99)
+        self.assertEqual((last["page"], last["pages"], len(last["entries"])), (2, 2, 2))
+
+
 class CityArtTests(unittest.TestCase):
     def test_places_never_cover_each_other(self):
         for city in MAP:
@@ -2678,7 +3033,7 @@ class PageTests(WebTest):
         self.assertIn("Notice board", html)
 
     def test_every_page_is_set_up_for_phones(self):
-        for path in ("/", "/city", "/character", "/caravan", "/start"):
+        for path in ("/", "/city", "/character", "/caravan", "/start", "/camp", "/journal"):
             self.assertIn('name="viewport"', self.page(path), path)
 
     def test_what_you_learned_stays_until_you_leave(self):
@@ -2723,6 +3078,52 @@ class PageTests(WebTest):
         self.assertNotIn("sharp for", self.page("/character"))
         self.change(lambda player: player["owned_items"][player["equipment"]["weapon"]].update(sharp=1))
         self.assertIn("(sharp for 1 more fight)", self.page("/character"))
+
+    def test_a_night_by_the_fire(self):
+        def set_day(day):
+            self.change(lambda player: player["travel"].update({
+                "active": True, "from": "mosul", "to": "aleppo", "distance": 4,
+                "progress": day, "danger": 3, "route_name": "Syrian road"}))
+
+        set_day(2)
+        self.assertNotIn('value="MakeCamp"', self.page("/"))
+        self.assertIn("No fire tonight", self.page("/camp"))
+        set_day(1)
+        self.assertIn('value="MakeCamp"', self.page("/"))
+        seen = [s["title"] for s in load_scenes()[0] if s["title"] != "The ring seller"]
+        self.change(lambda player: player.update(campfires_seen=seen))
+        response = self.client.post("/action", data={"action": "MakeCamp", "return_to": "camp"})
+        self.assertEqual(response.headers["Location"], "/camp")
+        html = self.page("/camp")
+        self.assertIn("The ring seller", html)
+        self.assertEqual(html.count('name="item_name"'), 2)
+        self.assertNotIn('<div class="message">', html)
+        self.assertIn("Back to the campfire", self.page("/"))
+        self.client.post("/action", data={
+            "action": "CampChoice", "item_name": "0", "return_to": "camp"})
+        html = self.page("/camp")
+        self.assertIn("You keep it: Copper Ring.", html)
+        self.assertNotIn('value="CampChoice"', html)
+        self.assertIn("was given a copper ring", self.page("/journal"))
+
+    def test_notes_on_the_journal_page(self):
+        self.assertIn("pages are still empty", self.page("/journal"))
+        self.client.post("/action", data={"action": "GiveAlms"})
+        html = self.page("/journal")
+        entry = html.split('id="entry-')[1].split('"')[0]
+        response = self.client.post("/journal/note", data={
+            "entry": entry, "page": 1, "note": "<b>Good</b> day"})
+        self.assertTrue(response.headers["Location"].endswith(f"#entry-{entry}"))
+        html = self.page("/journal")
+        self.assertIn("<blockquote>&lt;b&gt;Good&lt;/b&gt; day</blockquote>", html)
+        self.assertIn("Change note", html)
+        for data in ({"entry": "x", "note": "y"}, {}):
+            self.assertEqual(self.client.post("/journal/note", data=data).status_code, 302)
+        self.page("/journal?page=nonsense")
+
+    def test_a_broken_campfire_file_is_explained(self):
+        with patch("src.campfire.SCENES_FILE", "/nowhere/campfire.toml"):
+            self.assertIn("Something in campfire.toml needs fixing", self.page("/camp"))
 
     def test_only_baghdad_has_a_reading_room(self):
         self.assertIn("Reading room", self.page("/city?place=special"))

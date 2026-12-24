@@ -6,9 +6,7 @@ gifts change nothing but how someone speaks to you.
 
 import os
 import random
-import string
 import time
-import tomllib
 
 from .bandits import living_bandits
 from .caravan import goods_owned, remove_goods
@@ -19,6 +17,7 @@ from .map import MAP
 from .prices import percent_from_normal, price_factor
 from .roads import effective_danger
 from .storage import execute
+from .text_files import load, word_problem
 from .world import get_rep, last_event, rep_tier, road_id
 
 PEOPLE_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "people.toml")
@@ -60,25 +59,14 @@ DANGEROUS = 4
 QUIET = 1
 
 _dice = random.Random()  # its own dice, so talking never changes what else is rolled
-_cache = {}
 
 
 # ── Reading the file ──
 
 
-def load_people(path=None):
-    """Returns (people, problems). Read again only when the file has changed."""
-    path = path or PEOPLE_FILE
-    try:
-        stamp = os.stat(path).st_mtime_ns
-        if _cache.get(path, (None,))[0] != stamp:
-            with open(path, "rb") as file:
-                _cache[path] = (stamp, _check(tomllib.load(file)))
-        return _cache[path][1]
-    except FileNotFoundError:
-        return [], ["The file is missing."]
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
-        return [], [f"The file cannot be read: {error}."]
+def load_people():
+    """Returns (people, problems)."""
+    return load(PEOPLE_FILE, _check)
 
 
 def _check(data):
@@ -148,16 +136,7 @@ def _line_problem(line):
         return 'every line needs say = "...".'
     if not isinstance(when, str) or when not in CONDITIONS:
         return f'when = "{when}" is not known (in "{say}").'
-    try:
-        parts = list(string.Formatter().parse(say))
-    except ValueError:
-        return f'the braces do not match in "{say}".'
-    for _, word, spec, conversion in parts:
-        if word is None:
-            continue
-        if word not in CONDITIONS[when] | ALWAYS or spec or conversion:
-            return f'{{{word}}} cannot be used with when = "{when}" (in "{say}").'
-    return None
+    return word_problem(say, CONDITIONS[when] | ALWAYS, when)
 
 
 # ── What is true right now ──
@@ -173,7 +152,7 @@ def _trade_facts(player):
                    "trade_city": MAP[trade["city_id"]]["name"]}}
 
 
-def _fight_facts(player):
+def fight_facts(player):
     fight = last_event(player["id"], "fight")
     if not fight:
         return {}
@@ -181,7 +160,8 @@ def _fight_facts(player):
             {"enemy": a_foe(fight["data"]["enemy"])}}
 
 
-def _price_facts(city_id):
+def price_facts():
+    """The price that is furthest above normal, and the one furthest below."""
     facts = {}
     moved = [
         (percent_from_normal(city, good), good, MAP[city]["name"])
@@ -190,7 +170,10 @@ def _price_facts(city_id):
     for when, (percent, good, city) in (("price high", max(moved)), ("price low", min(moved))):
         if percent and (percent > 0) == (when == "price high"):
             facts[when] = {"good": good, "price_city": city, "percent": abs(percent)}
+    return facts
 
+
+def _trade_tip(city_id):
     def profit(other, good):
         buy = CITIES[city_id][good]["buy"] * price_factor(city_id, good)
         return CITIES[other][good]["sell"] * price_factor(other, good) - buy
@@ -199,9 +182,9 @@ def _price_facts(city_id):
         (profit(other, good), good, other)
         for other in MAP[city_id]["connections"] for good in CITIES[city_id]
     )
-    if most > 0:
-        facts["trade tip"] = {"good": good, "price_city": MAP[other]["name"]}
-    return facts
+    if most <= 0:
+        return {}
+    return {"trade tip": {"good": good, "price_city": MAP[other]["name"]}}
 
 
 def _road_facts(city_id):
@@ -235,8 +218,9 @@ def what_is_true(player, gifts=0):
     city_id = player["city"]
     facts = {"any": {}, TIERS[rep_tier(get_rep(player["id"], city_id))]: {}}
     facts.update(_trade_facts(player))
-    facts.update(_fight_facts(player))
-    facts.update(_price_facts(city_id))
+    facts.update(fight_facts(player))
+    facts.update(price_facts())
+    facts.update(_trade_tip(city_id))
     facts.update(_road_facts(city_id))
     if gifts:
         facts["after gift"] = {"gifts": gifts}

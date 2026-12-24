@@ -265,6 +265,14 @@
                 <button type="submit" name="action" value="Continue Travel">Continue Travel</button>
             </form>
         {% endif %}
+        {% if player.travel.camp %}
+            <p><a href="{{ url_for('camp') }}">Back to the campfire</a></p>
+        {% elif can_camp %}
+            <form method="post" action="{{ url_for('action') }}">
+                <input type="hidden" name="return_to" value="camp">
+                <button type="submit" name="action" value="MakeCamp">Stop for the night (optional)</button>
+            </form>
+        {% endif %}
         {% set home = [player.travel.from, player.travel.to] | sort | join("-") %}
         {% if home in bandits and not player.travel.encounter and not player.travel.hunted %}
             <form method="post" action="{{ url_for('action') }}">

@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from .actions import handle_action
+from .caravanserai import at_halfway
 from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
 from .data import CITIES, SPECIALTIES, price_trend
@@ -15,7 +16,7 @@ from .levels import add_xp
 from .map import MAP
 from .money import format_money
 from .player import create_new_player, load_player, normalize_player
-from .storage import execute, load_save, transaction, write_save
+from .storage import delete_save, execute, load_save, transaction, write_save
 from .utils import compute_total_stats, get_market, get_trade_bonus
 from .roads import (
     MAX_OFFSET,
@@ -451,6 +452,48 @@ class RoadMemoryTests(GameTest):
         self.assertEqual(player["travel"]["danger"], 4)
         change_danger_offset("baghdad-mosul", -1)
         self.assertEqual(player["travel"]["danger"], 4)  # fixed for this trip
+
+
+def quiet_road():
+    """No travel events."""
+    return patch("src.travel.roll_travel_event", return_value=None)
+
+
+class HalfwayTests(GameTest):
+    def test_halfway_point_in_both_directions(self):
+        for start, end, distance, step in (
+            ("baghdad", "mosul", 3, 2),
+            ("aleppo", "mosul", 4, 2),
+            ("damascus", "baghdad", 5, 3),
+        ):
+            for city, destination in ((start, end), (end, start)):
+                player = new_player()
+                player["city"] = city
+                _, player = handle_action("Travel", player, destination=destination)
+                self.assertEqual(player["travel"]["distance"], distance)
+                stops = []
+                with quiet_road(), \
+                        patch("src.travel.roll_encounter", return_value=None) as roll:
+                    while player["travel"]["active"]:
+                        _, player = handle_action("Continue Travel", player)
+                        if at_halfway(player):
+                            stops.append(player["travel"]["progress"])
+                self.assertEqual(stops, [step])
+                # Every step rolls except the halfway point and the arrival.
+                self.assertEqual(roll.call_count, distance - 2)
+
+    def test_getting_lost_is_counted_before_the_halfway_check(self):
+        _, player = handle_action("Travel", new_player(), destination="mosul")
+        player["travel"]["progress"] = 1
+
+        def get_lost(player, travel):
+            travel["progress"] -= 1
+            return "Lost."
+
+        with patch("src.travel.roll_travel_event", side_effect=get_lost):
+            message, player = handle_action("Continue Travel", player)
+        self.assertFalse(at_halfway(player))
+        self.assertNotIn("halfway", message)
 
 
 class LevelTests(GameTest):

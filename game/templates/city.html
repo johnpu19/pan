@@ -77,6 +77,18 @@
         {% else %}
             <p>Nothing new right now.</p>
         {% endfor %}
+        <h3>Rumours</h3>
+        {% if player.visit.rumour %}
+            <p>{{ player.visit.rumour }}</p>
+        {% else %}
+            <p>One rumour per visit.</p>
+            {{ form_start() }}
+                <div class="row"><span>Listen to the other tables</span>
+                    <button type="submit" name="action" value="Listen">Listen</button></div>
+                <div class="row"><span>Buy a round and hear the best trade from here, for {{ ROUND_COST | money }}</span>
+                    <button type="submit" name="action" value="BuyRound">Buy a round</button></div>
+            </form>
+        {% endif %}
         <details>
             <summary>Recent in {{ MAP[player.city].name }}</summary>
             {% if events %}
@@ -94,6 +106,12 @@
                 <button type="submit" name="action" value="Rest">Rest</button></div>
             <div class="row"><span>The hakim: full health for {{ healer_cost | money }}</span>
                 <button type="submit" name="action" value="Visit Healer">Heal</button></div>
+            {% if player.visit.hammam %}
+                <div class="row"><span>The hammam: you have been there on this visit</span></div>
+            {% else %}
+                <div class="row"><span>The hammam: {{ hammam_percent }}% of your health for {{ HAMMAM_COST | money }}, once per visit</span>
+                    <button type="submit" name="action" value="Hammam">Bathe</button></div>
+            {% endif %}
         </form>
         <h3>Camels: {{ player.caravan.camels }} of {{ max_camels }}</h3>
         {{ form_start() }}
@@ -111,6 +129,18 @@
             {{ select("item_name", training_options) }}
             <button type="submit" name="action" value="Train">Train</button>
         </form>
+        {% if letters_from %}
+            <h3>Reading room</h3>
+            {% if player.visit.library %}
+                <p>{{ player.visit.library }}</p>
+            {% else %}
+                <p>Merchants' letters tell you today's prices in one other city per visit.</p>
+                {{ form_start() }}
+                    {{ select("item_name", letters_from) }}
+                    <button type="submit" name="action" value="ReadLetters">Read</button>
+                </form>
+            {% endif %}
+        {% endif %}
 
     {% elif place == "gate" %}
         <h2>City gate</h2>
@@ -127,6 +157,15 @@
                 </div>
             </form>
         {% endfor %}
+        <h3>The poor at the gate</h3>
+        {% if player.visit.alms %}
+            <p>You have given alms on this visit.</p>
+        {% else %}
+            {{ form_start() }}
+                <div class="row"><span>Give {{ ALMS_COST | money }}, for a little standing here, once per visit</span>
+                    <button type="submit" name="action" value="GiveAlms">Give alms</button></div>
+            </form>
+        {% endif %}
         <h3>Trouble outside the walls</h3>
         {{ form_start() }}
             <input type="hidden" name="action" value="Fight">

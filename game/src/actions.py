@@ -1,5 +1,6 @@
 import random
 
+from .activities import buy_round, give_alms, listen, read_letters, visit_hammam
 from .caravan import (
     add_goods,
     buy_camel,
@@ -63,6 +64,11 @@ CITY_ONLY_ACTIONS = {
     "SellAll": "trade",
     "Talk": "talk to people in the city",
     "Gift": "give gifts",
+    "Listen": "listen to rumours",
+    "BuyRound": "buy a round of coffee",
+    "GiveAlms": "give alms",
+    "Hammam": "visit a hammam",
+    "ReadLetters": "read in the library",
     "TakeContract": "take a contract",
     "HandOver": "hand over goods",
     "PickUp": "pick up goods",
@@ -349,6 +355,16 @@ def _perform(action, player, item_name, quantity, destination):
         return talk(player, item_name)
     if action == "Gift":
         return give_gift(player, item_name)
+    if action == "Listen":
+        return listen(player)
+    if action == "BuyRound":
+        return buy_round(player)
+    if action == "GiveAlms":
+        return give_alms(player)
+    if action == "Hammam":
+        return visit_hammam(player)
+    if action == "ReadLetters":
+        return read_letters(player, item_name)
     if action == "TakeContract":
         return take_contract(player, item_name)
     if action == "HandOver":

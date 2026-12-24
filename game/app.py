@@ -16,6 +16,13 @@ from src.actions import (
     rest_cost,
     training_cost,
 )
+from src.activities import (
+    ALMS_COST,
+    HAMMAM_COST,
+    HAMMAM_HEALTH,
+    LIBRARY_CITY,
+    ROUND_COST,
+)
 from src.bandits import living_bandits
 from src.caravan import (
     CAMEL_BUY_PRICE,
@@ -363,6 +370,15 @@ def city():
         price_days=lambda player: ceil(MAX_PERCENT / RECOVERY_PERCENT_PER_DAY),
         UNITS_PER_REP=lambda player: UNITS_PER_REP,
         MAX_TRADE_REP_PER_VISIT=lambda player: MAX_TRADE_REP_PER_VISIT,
+        ROUND_COST=lambda player: ROUND_COST,
+        ALMS_COST=lambda player: ALMS_COST,
+        HAMMAM_COST=lambda player: HAMMAM_COST,
+        hammam_percent=lambda player: round(HAMMAM_HEALTH * 100),
+        letters_from=lambda player: (
+            [(city_id, data["name"]) for city_id, data in MAP.items() if city_id != LIBRARY_CITY]
+            if player["city"] == LIBRARY_CITY
+            else []
+        ),
         rest_cost=rest_cost,
         healer_cost=healer_cost,
         CAMEL_BUY_PRICE=lambda player: CAMEL_BUY_PRICE,

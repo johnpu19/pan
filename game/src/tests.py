@@ -1409,7 +1409,6 @@ class PageTests(WebTest):
         self.assertIn("<title>Your caravanserai</title>", html)
 
         # Another player sees the inn too, but not as their own.
-        self.client.get("/reset")
         self.new_character("Sara")
         with transaction(self.database):
             execute("INSERT INTO caravanserais (player_id, road_id, built_at, income_at) "
@@ -1427,10 +1426,10 @@ class PageTests(WebTest):
         self.assertEqual(response.headers["Location"], "/character")
         self.assertIn("Sold 2 item(s) for 3 dinars 17 dirhams.", self.page("/character"))
 
-    def test_reset_deletes_the_character_and_opens_the_start_screen(self):
-        self.assertEqual(self.client.get("/reset").headers["Location"], "/start")
+    def test_opening_reset_no_longer_deletes_the_character(self):
+        self.assertEqual(self.client.get("/reset").status_code, 404)
         with transaction(self.database):
-            self.assertIsNone(load_save(self.save_id))
+            self.assertIsNotNone(load_save(self.save_id))
 
     @staticmethod
     def strip(html):

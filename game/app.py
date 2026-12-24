@@ -49,7 +49,6 @@ from src.rooms import player_title
 from src.storage import (
     clear_message,
     data_folder,
-    delete_save,
     load_secret_key,
     transaction,
     write_save,
@@ -331,15 +330,6 @@ def action():
     session["last_form"] = last_form
 
     return redirect(url_for(return_to))
-
-
-@app.route("/reset")
-@in_transaction
-def reset():
-    if "save_id" in session:
-        delete_save(session["save_id"])
-    session.clear()
-    return redirect(url_for("start"))
 
 
 if __name__ == "__main__":

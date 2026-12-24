@@ -27,6 +27,8 @@
     {% set from_xy = city_coords[player.travel.from] %}
     {% set to_xy = city_coords[player.travel.to] %}
     {% set pct = (player.travel.progress / player.travel.distance) if player.travel.distance > 0 else 0 %}
+    {# Halfway is drawn in the middle, also on roads with an odd number of days. #}
+    {% if inn_panel %}{% set pct = 0.5 %}{% endif %}
     {% set marker_x = from_xy[0] + (to_xy[0] - from_xy[0]) * pct %}
     {% set marker_y = from_xy[1] + (to_xy[1] - from_xy[1]) * pct %}
     {% endif %}
@@ -61,6 +63,19 @@
             stroke-width="{{ 1 + road_danger * 0.5 }}" stroke-dasharray="5,5" opacity="0.8">
             <title>Danger {{ road_danger }}</title>
         </line>
+        {% endif %}
+        {% if pair in inns %}
+        {% set inn = inns[pair] %}
+        {# Beside the road while you travel on it, so your marker does not cover it. #}
+        {% set here = player.travel.active and [player.travel.from, player.travel.to] | sort | join("-") == pair %}
+        {% set inn_x = (ax + bx) / 2 + (20 if here else 0) %}
+        {% set inn_y = (ay + by) / 2 %}
+        <g class="inn-icon">
+            <title>{% if inn.mine %}Your caravanserai{% if inn.count > 1 %} and {{ inn.count - 1 }} more{% endif %}{% elif inn.count > 1 %}{{ inn.count }} caravanserais{% else %}A caravanserai{% endif %}{% if inn.guarded %}, guarded{% endif %}</title>
+            <circle cx="{{ inn_x }}" cy="{{ inn_y }}" r="11" fill="#fff8dc"
+                stroke="{% if inn.mine %}#3e2f1c{% else %}#a08040{% endif %}" stroke-width="{% if inn.mine %}2.5{% else %}1{% endif %}" />
+            <text x="{{ inn_x }}" y="{{ inn_y + 4 }}" text-anchor="middle" font-size="12">🏕</text>
+        </g>
         {% endif %}
         {% set _ = drawn.append(pair) %}
         {% endif %}
@@ -220,6 +235,7 @@
                 <button type="submit" name="action" value="Continue Travel">Continue Travel</button>
             </form>
         {% endif %}
+        {% if inn_panel %}{% include "_inn_panel.html" %}{% endif %}
     {% else %}
         <h3>{{ MAP[player.city].name }}</h3>
         {% from "_caravan_display.html" import caravan_display %}

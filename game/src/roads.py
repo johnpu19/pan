@@ -31,11 +31,28 @@ def get_danger_offset(road):
     return min(0, offset + steps)
 
 
+def is_guarded(road):
+    """True while any caravanserai on this road has guards."""
+    row = execute(
+        "SELECT 1 FROM caravanserais WHERE road_id = ? AND guarded_until > ? LIMIT 1",
+        (road, int(time.time())),
+    ).fetchone()
+    return row is not None
+
+
 def effective_danger(city_a, city_b):
-    """Returns (danger, offset) for the road between two connected cities."""
+    """Returns (danger, offset) for the road between two connected cities.
+
+    Guards take one step off the danger, and off the offset that is shown.
+    They are never written to road_state.
+    """
+    road = road_id(city_a, city_b)
     base = MAP[city_a]["connections"][city_b]["danger"]
-    offset = get_danger_offset(road_id(city_a, city_b))
-    return max(MIN_DANGER, min(MAX_DANGER, base + offset)), offset
+    offset = get_danger_offset(road)
+    danger = max(MIN_DANGER, min(MAX_DANGER, base + offset))
+    if danger > MIN_DANGER and is_guarded(road):
+        return danger - 1, offset - 1
+    return danger, offset
 
 
 def all_road_dangers():

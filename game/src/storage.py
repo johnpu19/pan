@@ -38,6 +38,16 @@ SCHEMA = (
         danger_offset INTEGER NOT NULL DEFAULT 0,
         updated_at    INTEGER NOT NULL
     )""",
+    # One inn per player, see caravanserai.py. Income is paid up to income_at.
+    """CREATE TABLE IF NOT EXISTS caravanserais (
+        player_id     TEXT PRIMARY KEY,
+        road_id       TEXT NOT NULL,
+        built_at      INTEGER NOT NULL,
+        income_at     INTEGER NOT NULL,
+        guarded_until INTEGER NOT NULL DEFAULT 0,
+        storage       TEXT NOT NULL DEFAULT '{}'
+    )""",
+    "CREATE INDEX IF NOT EXISTS caravanserais_road ON caravanserais(road_id)",
 )
 
 _connection = ContextVar("connection")
@@ -102,7 +112,8 @@ def clear_message(save_id):
 
 
 def delete_save(save_id):
-    """Removes the player and their standing. Their events stay as history."""
+    """Removes the player, their standing and inn. Their events stay as history."""
+    execute("DELETE FROM caravanserais WHERE player_id = ?", (save_id,))
     execute("DELETE FROM reputation WHERE player_id = ?", (save_id,))
     execute("DELETE FROM saves WHERE id = ?", (save_id,))
 

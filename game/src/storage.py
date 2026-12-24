@@ -70,6 +70,22 @@ SCHEMA = (
         quantity  INTEGER NOT NULL,
         PRIMARY KEY (city_id, player_id, good)
     )""",
+    # Accepted contracts only, see contracts.py. city_id gave the contract.
+    """CREATE TABLE IF NOT EXISTS contracts (
+        player_id   TEXT NOT NULL,
+        offer_id    TEXT NOT NULL,
+        kind        TEXT NOT NULL,
+        city_id     TEXT NOT NULL,
+        to_city     TEXT,
+        good        TEXT,
+        quantity    INTEGER NOT NULL,
+        reward      INTEGER NOT NULL,
+        days        INTEGER NOT NULL,
+        accepted_at INTEGER NOT NULL,
+        deadline    INTEGER NOT NULL,
+        status      TEXT NOT NULL,
+        PRIMARY KEY (player_id, offer_id)
+    )""",
     # One inn per player, see caravanserai.py. Income is paid up to income_at.
     """CREATE TABLE IF NOT EXISTS caravanserais (
         player_id     TEXT PRIMARY KEY,
@@ -169,6 +185,7 @@ def clear_message(save_id):
 
 def delete_save(save_id):
     """Removes the player and all they own. Their events stay as history."""
+    execute("DELETE FROM contracts WHERE player_id = ?", (save_id,))
     execute("DELETE FROM stolen_goods WHERE player_id = ?", (save_id,))
     execute("DELETE FROM waiting_goods WHERE player_id = ?", (save_id,))
     execute("DELETE FROM caravanserai_rooms WHERE player_id = ?", (save_id,))

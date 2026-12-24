@@ -14,8 +14,14 @@ os.environ["CARAVANS_DATA"] = _test_data.name
 
 from .actions import handle_action
 from .bandits import NAMES, TRAITS, bandit_enemy, bandit_on, living_bandits
-from .caravan import goods_owned
+from .caravan import goods_owned, pack_free_space
 from .caravanserai import at_halfway, get_inn
+from .contracts import (
+    MAX_CONTRACTS,
+    board,
+    missing_to_take,
+    open_contracts,
+)
 from .encounters import flee_chance, roll_encounter
 from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
@@ -24,7 +30,7 @@ from .items import ITEM_TEMPLATES, create_item_instance
 from .levels import add_xp
 from .map import MAP
 from .money import format_money
-from .prices import get_pressure, move_price, percent_from_normal, price_trend
+from .prices import get_pressure, move_price, percent_from_normal, price_trend, trade_total
 from .player import clean_name, create_new_player, load_player, normalize_player
 from .rooms import ROOMS, get_rooms, true_rumour
 from .stolen import stolen_from, waiting_goods
@@ -1424,6 +1430,233 @@ class StolenGoodsTests(BanditTest):
         execute("INSERT INTO waiting_goods VALUES ('mosul', 'a', 'Silk', 14)")
         delete_save("a")
         self.assertEqual((stolen_from("a"), waiting_goods("a")), ([], {}))
+
+
+class ContractTest(BanditTest):
+    def setUp(self):
+        super().setUp()
+        put_bandit(road="aleppo-damascus")
+        self.player = new_player()
+
+    def act(self, action, item_name=None, quantity=1):
+        message, self.player = handle_action(action, self.player, item_name, quantity)
+        return message
+
+    def offer(self, kind, to_city=None):
+        """Wait until the Baghdad board shows such an offer."""
+        for _ in range(500):
+            for offer in board(self.player["city"]):
+                if offer["kind"] == kind and to_city in (None, offer["to_city"]):
+                    return offer
+            self.now += 3600
+        self.fail(f"no {kind} offer")
+
+    def take(self, kind, to_city=None):
+        offer = self.offer(kind, to_city)
+        self.assertIn("You agree", self.act("TakeContract", offer["offer_id"]))
+        return offer
+
+    def walk_to(self, city):
+        with quiet_road(), patch("src.travel.roll_encounter", return_value=None):
+            message, self.player = handle_action("Travel", self.player, destination=city)
+            while self.player["travel"]["active"]:
+                message = self.act("Continue Travel")
+        return message
+
+
+class ContractTests(ContractTest):
+    def test_the_board_is_the_same_for_everyone_and_changes_hourly(self):
+        self.now -= self.now % 3600
+        before = board("mosul")
+        self.now += 3599
+        self.assertEqual(board("mosul"), before)
+        self.now += 1
+        self.assertNotEqual(board("mosul"), before)
+        self.assertNotEqual(board("aleppo"), board("mosul"))
+
+    def test_offers_make_sense(self):
+        for city in MAP:
+            for hour in range(200):
+                offers = board(city, hour)
+                self.assertEqual(len(offers), 4)
+                self.assertEqual({o["kind"] for o in offers}, {"deliver", "supply"})
+                for offer in offers:
+                    if offer["kind"] == "deliver":
+                        self.assertIn(offer["to_city"], MAP[city]["connections"])
+                        self.assertIn(offer["quantity"], range(5, 11))
+                    else:
+                        self.assertNotIn(offer["good"], SPECIALTIES[city]["makes"])
+                        self.assertIn(offer["quantity"], range(5, 16))
+
+    def test_deliver(self):
+        offer = self.take("deliver", "mosul")
+        self.assertEqual(offer["reward"], 34)  # 3 days * 8 + danger 2 * 5
+        self.assertEqual(pack_free_space(self.player), 10 - offer["quantity"])
+        self.assertIn("You earn 1 dinar 14 dirhams", self.walk_to("mosul"))
+        self.assertEqual(self.player["gold"], 134)
+        self.assertEqual(get_rep("a", "mosul"), 2)
+        self.assertEqual(open_contracts("a"), [])
+        self.assertEqual(pack_free_space(self.player), 10)
+
+    def test_two_players_can_take_the_same_offer(self):
+        offer = self.take("deliver", "mosul")
+        message, _ = handle_action(
+            "TakeContract", create_new_player("b", "Sara"), offer["offer_id"])
+        self.assertIn("You agree", message)
+
+    def test_sealed_goods_cannot_be_turned_into_money(self):
+        offer = self.take("deliver", "mosul")
+        good = offer["good"]
+        for action in ("Sell", "LoadCargo", "UnloadCargo", "InnStore"):
+            self.act(action, good, 1)
+        self.act("SellAll")
+        self.assertEqual(self.player["gold"], 100)
+        self.assertEqual(goods_owned(self.player, good), 0)
+
+        at_inn_site(self.player)
+        change_rep("a", "mosul", 85)
+        self.player.update(level=8, gold=5000)
+        self.act("BuildInn")
+        self.act("BuildRoom", "Workshop")
+        execute("UPDATE contracts SET good = 'Silk'")
+        self.assertIn("only have 0", self.act("InnStore", "Silk"))
+        self.assertIn("You have 0", self.act("MakeRobes"))
+
+    def test_robbers_leave_sealed_goods_alone(self):
+        self.take("deliver", "mosul")
+        self.player["caravan"] = {"camels": 1, "cargo": {"Silk": 2}}
+        on_the_road(self.player)
+        with patch("src.encounters.fight", return_value=FightResult(False)):
+            self.act("RoadFight")
+        self.assertEqual(self.player["caravan"]["cargo"], {"Silk": 1})
+        self.assertEqual(len(open_contracts("a")), 1)
+
+    def test_sealed_goods_take_up_room(self):
+        self.player.update(gold=5000)
+        self.player["caravan"]["camels"] = 1
+        quantity = self.take("deliver", "mosul")["quantity"]
+        self.act("BuyMax", "Dates")
+        self.assertEqual(goods_owned(self.player, "Dates"), 20 - quantity)
+        self.assertIn("full", self.act("BuyMax", "Dates"))
+        self.act("SellCamel")
+        self.assertEqual(self.player["caravan"]["camels"], 1)
+        self.act("SellAll")
+        self.assertIn("You sold 1 camel", self.act("SellCamel"))
+        self.assertIn("full" if quantity == 10 else "Bought", self.act("BuyMax", "Dates"))
+        self.assertEqual(goods_owned(self.player, "Dates"), 10 - quantity)
+
+    def test_deliver_needs_room_and_the_right_level(self):
+        offer = self.offer("deliver", "mosul")
+        self.player["trade_inventory"]["Dates"] = 8
+        self.assertIn("You need room", self.act("TakeContract", offer["offer_id"]))
+        self.player["trade_inventory"]["Dates"] = 0
+        self.player["city"] = "damascus"
+        offer = self.offer("deliver", "mosul")
+        self.assertIn("needs level 3", self.act("TakeContract", offer["offer_id"]))
+        self.player["level"] = 3
+        self.assertIsNone(missing_to_take(self.player, offer))
+
+    def test_at_most_three_and_each_only_once(self):
+        self.player["caravan"]["camels"] = 20
+        first = self.take("supply")
+        self.assertIn("already taken", self.act("TakeContract", first["offer_id"]))
+        while len(open_contracts("a")) < MAX_CONTRACTS:
+            self.now += 3600
+            self.take("supply")
+        self.now += 3600
+        self.assertIn("already have 3",
+                      self.act("TakeContract", self.offer("supply")["offer_id"]))
+        self.act("GiveUp", first["offer_id"])
+        self.assertIn("no longer", self.act("TakeContract", "baghdad-1-0"))
+
+    def test_an_offer_can_still_be_taken_just_after_the_hour(self):
+        offer = self.offer("supply")
+        self.now += 3600
+        self.assertIn("You agree", self.act("TakeContract", offer["offer_id"]))
+        late = self.offer("supply")
+        self.now += 7200
+        self.assertIn("no longer", self.act("TakeContract", late["offer_id"]))
+
+    def test_supply(self):
+        offer = self.take("supply")
+        good, quantity = offer["good"], offer["quantity"]
+        self.assertEqual(
+            offer["reward"], round(CITIES["baghdad"][good]["sell"] * 1.25 * quantity))
+        self.assertIn("You need", self.act("HandOver", offer["offer_id"]))
+        self.player["caravan"] = {"camels": 2, "cargo": {good: quantity + 1}}
+        self.act("HandOver", offer["offer_id"])
+        self.assertEqual(self.player["gold"], 100 + offer["reward"])
+        self.assertEqual(goods_owned(self.player, good), 1)
+        self.assertEqual(get_rep("a", "baghdad"), 2)
+        self.assertEqual(get_pressure("baghdad", good), 0)
+        self.assertIn("no such contract", self.act("HandOver", offer["offer_id"]))
+
+    def test_supply_is_paid_in_its_own_city(self):
+        offer = self.take("supply")
+        self.player["city"] = "mosul"
+        self.assertIn("wanted in Baghdad", self.act("HandOver", offer["offer_id"]))
+
+    def test_supply_never_pays_less_than_the_souq(self):
+        for bonus in (0, 0.15, 0.30):
+            with patch("src.utils.get_trade_bonus", return_value=bonus):
+                execute("DELETE FROM contracts")
+                offer = self.take("supply")
+                self.player["trade_inventory"] = {offer["good"]: offer["quantity"]}
+                self.player["gold"] = 0
+                souq = trade_total("baghdad", offer["good"],
+                                   get_market(self.player)[offer["good"]]["sell"],
+                                   -offer["quantity"])
+                self.act("HandOver", offer["offer_id"])
+                self.assertGreaterEqual(self.player["gold"], souq)
+                self.assertGreaterEqual(self.player["gold"], offer["reward"])
+                self.now += 3600
+
+    def test_no_real_money_in_supplying_goods_bought_on_the_spot(self):
+        for city in MAP:
+            for hour in range(100):
+                for offer in board(city, hour):
+                    if offer["kind"] != "supply":
+                        continue
+                    normal = CITIES[city][offer["good"]]["buy"]
+                    for bonus in (0, 0.15, 0.30):
+                        price = max(2, round(normal * (1 - bonus)))
+                        cost = price * 0.9 * offer["quantity"]  # at its very lowest
+                        self.assertLess(offer["reward"] - cost, 10)
+
+    def test_running_out_costs_standing_only(self):
+        self.take("deliver", "mosul")
+        self.player["trade_inventory"]["Dates"] = 1
+        self.now += 5 * DAY - 1
+        self.act("Rest")
+        self.assertEqual(get_rep("a", "baghdad"), 0)
+        self.now += 1
+        message = self.act("Rest")
+        self.assertIn("A contract ran out", message)
+        self.assertIn("standing in Baghdad falls to -2", message)
+        self.assertEqual(self.player["gold"], 100)
+        self.assertEqual(goods_owned(self.player, "Dates"), 1)
+        self.assertEqual(pack_free_space(self.player), 9)
+        self.assertNotIn("ran out", self.act("Rest"))
+        self.assertEqual(get_rep("a", "baghdad"), -2)
+
+    def test_too_late_on_arrival_does_not_pay(self):
+        self.take("deliver", "mosul")
+        self.now += 5 * DAY
+        self.walk_to("mosul")
+        self.assertEqual((self.player["gold"], get_rep("a", "mosul")), (100, 0))
+
+    def test_giving_up_works_on_the_road(self):
+        offer = self.take("deliver", "mosul")
+        _, self.player = handle_action("Travel", self.player, destination="mosul")
+        self.assertIn("You give up", self.act("GiveUp", offer["offer_id"]))
+        self.assertEqual(self.player["gold"], 100)
+        self.assertEqual(get_rep("a", "baghdad"), -2)
+        self.assertIn("no such contract", self.act("GiveUp", offer["offer_id"]))
+
+    def test_deleting_a_character_clears_their_contracts(self):
+        self.take("supply")
+        delete_save("a")
+        self.assertEqual(open_contracts("a"), [])
 
 
 class LevelTests(GameTest):

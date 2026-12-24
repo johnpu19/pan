@@ -2,6 +2,7 @@ from math import ceil
 
 from .levels import max_camels
 from .money import format_money
+from .storage import execute
 
 CAMEL_BUY_PRICE = 50
 CAMEL_SELL_PRICE = 30
@@ -17,8 +18,33 @@ def caravan_cargo_total(player):
     return sum(player["caravan"]["cargo"].values())
 
 
+def sealed_units(player):
+    """Units of contract goods. They take up room but are not the player's own."""
+    row = execute(
+        "SELECT COALESCE(SUM(quantity), 0) FROM contracts "
+        "WHERE player_id = ? AND kind = 'deliver' AND status = 'accepted'",
+        (player["id"],),
+    ).fetchone()
+    return row[0]
+
+
+def sealed_on_camels(player):
+    """Sealed goods go on the camels as far as there is room, the rest in the pack."""
+    room = max(0, caravan_capacity(player) - caravan_cargo_total(player))
+    return min(sealed_units(player), room)
+
+
+def sealed_in_pack(player):
+    return sealed_units(player) - sealed_on_camels(player)
+
+
 def caravan_free_space(player):
-    return max(0, caravan_capacity(player) - caravan_cargo_total(player))
+    return max(
+        0,
+        caravan_capacity(player)
+        - caravan_cargo_total(player)
+        - sealed_on_camels(player),
+    )
 
 
 def pack_total(player):
@@ -26,7 +52,7 @@ def pack_total(player):
 
 
 def pack_free_space(player):
-    return max(0, PACK_CAPACITY - pack_total(player))
+    return max(0, PACK_CAPACITY - pack_total(player) - sealed_in_pack(player))
 
 
 def goods_owned(player, item_name):
@@ -111,6 +137,10 @@ def sell_camel(player, quantity=1):
             f"would exceed the remaining capacity ({capacity_after} units). "
             f"Unload or sell some goods first."
         )
+
+    room_after = capacity_after + PACK_CAPACITY - cargo_total - pack_total(player)
+    if sealed_units(player) > room_after:
+        return "You need your camels for the sealed goods of your contracts."
 
     total_earned = CAMEL_SELL_PRICE * quantity
     caravan["camels"] -= quantity

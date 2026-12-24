@@ -7,6 +7,7 @@
     "Carpets": "#2f6f73",
     "Incense": "#d4a017",
     "Robes": "#2c4a8a",
+    "Sealed goods": "#5a5a5a",
 } %}
 
 {% macro cargo_bar(label, goods, capacity) %}
@@ -30,7 +31,8 @@
     </div>
 {% endmacro %}
 
-{% macro caravan_display(player, max_camels, pack_capacity, caravan_capacity) %}
+{# sealed: contract goods as (units in the pack, units on the camels) #}
+{% macro caravan_display(player, max_camels, pack_capacity, caravan_capacity, sealed=(0, 0)) %}
     <div class="caravan-display">
         <div class="camels" title="{{ player.caravan.camels }} of {{ max_camels }} camels">
             {% for n in range([player.caravan.camels, max_camels] | max) %}
@@ -38,9 +40,9 @@
             {% endfor %}
             <span class="camel-count">{{ player.caravan.camels }} of {{ max_camels }} camels</span>
         </div>
-        {{ cargo_bar("Pack", player.trade_inventory, pack_capacity) }}
+        {{ cargo_bar("Pack", dict(player.trade_inventory, **{"Sealed goods": sealed[0]}), pack_capacity) }}
         {% if caravan_capacity %}
-            {{ cargo_bar("Camels", player.caravan.cargo, caravan_capacity) }}
+            {{ cargo_bar("Camels", dict(player.caravan.cargo, **{"Sealed goods": sealed[1]}), caravan_capacity) }}
         {% endif %}
     </div>
 {% endmacro %}

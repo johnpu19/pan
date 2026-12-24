@@ -320,3 +320,42 @@ def with_lines(message, lines):
     if isinstance(message, dict):
         return {**message, "text": f"{text}\n{message['text']}"}
     return f"{text}\n{message}" if message else text
+
+
+def _sentence(contract):
+    text = describe(contract)
+    return text[0].upper() + text[1:]
+
+
+def notice_board(player):
+    """This city's offers that the player has not taken yet, for the map page."""
+    taken = _taken(player["id"])
+    return [
+        {**offer, "text": _sentence(offer), "missing": missing_to_take(player, offer)}
+        for offer in board(player["city"])
+        if offer["offer_id"] not in taken
+    ]
+
+
+def my_contracts(player):
+    """The player's open contracts, for the map page."""
+    in_city = not player["travel"]["active"]
+    contracts = []
+    for contract in open_contracts(player["id"]):
+        here = (
+            in_city
+            and contract["kind"] == "supply"
+            and contract["to_city"] == player["city"]
+        )
+        contracts.append(
+            {
+                **contract,
+                "text": _sentence(contract),
+                "city": MAP[contract["city_id"]]["name"],
+                "time_left": time_left(contract["deadline"]),
+                "pay": supply_reward(player, contract) if here else contract["reward"],
+                "ready": here
+                and goods_owned(player, contract["good"]) >= contract["quantity"],
+            }
+        )
+    return contracts

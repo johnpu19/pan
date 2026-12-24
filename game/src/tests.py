@@ -2053,6 +2053,69 @@ class StartScreenTests(WebTest):
             self.assertIn(text, html)
         self.assertEqual(html.count("1970"), 2)
 
+    def post(self, action, item_name=""):
+        return self.client.post("/action", data={
+            "action": action, "item_name": item_name, "return_to": "world"})
+
+    def test_notice_board_and_contracts_on_the_page(self):
+        self.change(lambda player: put_bandit())
+        html = self.page("/")
+        self.assertEqual(html.count('value="TakeContract"') + html.count("<em>You need room"), 4)
+        self.assertIn("Beat Zahir the Grey on the Tigris road: 6 dinars, 7 days.", html)
+        with transaction(self.database):
+            offers = board("baghdad")
+        for offer in (offers[0], offers[1], offers[-1]):  # deliver, supply, bounty
+            self.post("TakeContract", offer["offer_id"])
+        html = self.page("/")
+        self.assertIn("Your contracts 3/3", html)
+        self.assertIn("You already have 3 contracts.", html)
+        self.assertIn("Sealed goods", html)
+        self.assertNotIn('value="HandOver"', html)
+        self.change(lambda player: player["caravan"].update(
+            camels=2, cargo={offers[1]["good"]: offers[1]["quantity"]}))
+        self.assertIn('value="HandOver"', self.page("/"))
+        self.post("HandOver", offers[1]["offer_id"])
+        self.assertIn("Contract done: bring", self.page("/"))
+        self.page("/caravan")
+
+    def test_an_ended_contract_is_told_when_the_page_opens(self):
+        with transaction(self.database):
+            offer = board("baghdad")[1]
+        self.post("TakeContract", offer["offer_id"])
+        self.page("/")
+        self.change(lambda player: execute("UPDATE contracts SET deadline = 1"))
+        self.assertIn("A contract ran out", self.page("/market"))
+        self.assertNotIn("A contract ran out", self.page("/"))
+
+    def test_bandits_hunting_and_stolen_goods_on_the_page(self):
+        self.change(lambda player: (put_bandit(), at_inn_site(player)))
+        html = self.page("/")
+        self.assertIn("Zahir the Grey, Tough (40% more health):", html)
+        self.assertEqual(html.count('class="bandit-icon"'), 1)
+        self.assertIn("Hunt Zahir the Grey (Tough)", html)
+        self.post("Hunt")
+        html = self.page("/")
+        self.assertIn("<h3>Zahir the Grey on the road!</h3>", html)
+        self.assertNotIn('value="Hunt"', html)
+
+        def robbed(player):
+            player["travel"].update(encounter=None)
+            bandit = bandit_on("baghdad-mosul")
+            execute("INSERT INTO stolen_goods VALUES (?, ?, 'Silk', 4)",
+                    (bandit["id"], player["id"]))
+            execute("INSERT INTO waiting_goods VALUES ('baghdad', ?, 'Dates', 2)",
+                    (player["id"],))
+
+        self.change(robbed)
+        html = self.page("/")
+        self.assertIn("Zahir the Grey has your 4 Silk", html)
+        self.assertIn("Waiting for you in Baghdad: 2 Dates", html)
+        self.assertNotIn('value="PickUp"', html)
+        self.change(lambda player: player["travel"].update(active=False))
+        self.assertIn('value="PickUp"', self.page("/"))
+        self.post("PickUp")
+        self.assertNotIn('value="PickUp"', self.page("/"))
+
     def test_buy_max_is_on_both_souqs(self):
         for path in ("/", "/market"):
             self.assertIn('value="BuyMax"', self.page(path))

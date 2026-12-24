@@ -1,0 +1,31 @@
+{# On the map page: the player's contracts, and goods that wait or were stolen. #}
+{% if waiting_here %}
+    <h4>Waiting for you here</h4>
+    <form method="post" action="{{ url_for('action') }}">
+        <input type="hidden" name="return_to" value="world">
+        {{ waiting_here }}
+        <button type="submit" name="action" value="PickUp">Pick up</button>
+    </form>
+{% endif %}
+{% for city, goods in waiting_elsewhere %}
+    <p>📦 Waiting for you in {{ city }}: {{ goods }}.</p>
+{% endfor %}
+{% for entry in stolen %}
+    <p>🗡 {{ entry.bandit }} has your {{ entry.goods }} ({{ entry.road }}).</p>
+{% endfor %}
+
+{% if my_contracts %}
+    <h4>Your contracts {{ my_contracts | length }}/{{ MAX_CONTRACTS }}</h4>
+    {% for contract in my_contracts %}
+        <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
+            <input type="hidden" name="return_to" value="world">
+            <input type="hidden" name="item_name" value="{{ contract.offer_id }}">
+            {{ contract.text }}: {{ contract.pay | money }}. {{ contract.time_left }} left.
+            {% if contract.ready %}<button type="submit" name="action" value="HandOver">Hand over</button>{% endif %}
+            {% if not player.travel.encounter %}
+                <button type="submit" name="action" value="GiveUp"
+                    onclick="return confirm('Give up this contract? It costs {{ FAIL_COST }} standing in {{ contract.city }}.')">Give up</button>
+            {% endif %}
+        </form>
+    {% endfor %}
+{% endif %}

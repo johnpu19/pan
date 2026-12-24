@@ -38,6 +38,14 @@ SCHEMA = (
         danger_offset INTEGER NOT NULL DEFAULT 0,
         updated_at    INTEGER NOT NULL
     )""",
+    # Shared by all players, see prices.py.
+    """CREATE TABLE IF NOT EXISTS price_state (
+        city_id    TEXT NOT NULL,
+        good       TEXT NOT NULL,
+        pressure   INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (city_id, good)
+    )""",
     # One inn per player, see caravanserai.py. Income is paid up to income_at.
     """CREATE TABLE IF NOT EXISTS caravanserais (
         player_id     TEXT PRIMARY KEY,

@@ -253,7 +253,7 @@
         }
     </style>
 {% macro offset_label(offset) %}{% if offset > 0 %} (+{{ offset }}){% elif offset < 0 %} ({{ offset }}){% endif %}{% endmacro %}
-{% macro trend(prices) %}<span class="trend trend-{{ prices.trend }}">{% if prices.trend == "high" %}▲ high{% elif prices.trend == "low" %}▼ low{% else %}– average{% endif %}</span>{% endmacro %}
+{% macro trend(prices) %}<span class="trend trend-{{ prices.trend }}">{% if prices.trend == "high" %}▲ high{% elif prices.trend == "low" %}▼ low{% else %}– average{% endif %}{% if prices.percent %}<br>{{ prices.percent | abs }}% {{ "above" if prices.percent > 0 else "below" }} normal{% endif %}</span>{% endmacro %}
 {% macro icon(template) %}{% set found = item_icon(template) %}{% if found.src %}<img class="item-icon" src="{{ found.src }}" alt="" width="20" height="20">{% else %}<span class="item-icon" aria-hidden="true">{{ found.emoji }}</span>{% endif %}{% endmacro %}
 {% macro select(name, options, default="") %}
 {#

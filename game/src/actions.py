@@ -52,6 +52,7 @@ CHARITY_HEALTH = 0.3
 
 CITY_ONLY_ACTIONS = {
     "Buy": "trade",
+    "BuyMax": "trade",
     "Sell": "trade",
     "SellAll": "trade",
     "Rest": "rest at a caravanserai",
@@ -157,6 +158,29 @@ def buy_goods(player, item_name, quantity):
     ]
     lines[0] += push_price(player, item_name, quantity)
     return "\n".join(lines + earn_trade_rep(player, quantity))
+
+
+def buy_max(player, item_name):
+    """Buy as much as there is room and money for."""
+    price = normal_prices(player).get(item_name, {}).get("buy")
+    if price is None:
+        return buy_goods(player, item_name, 1)  # explains why it cannot be bought
+
+    space = pack_free_space(player) + caravan_free_space(player)
+    if space == 0:
+        return "Your pack and camels are full."
+
+    # The price rises while buying, so look for the largest total that fits.
+    quantity, too_many = 0, space + 1
+    while too_many - quantity > 1:
+        middle = (quantity + too_many) // 2
+        if trade_total(player["city"], item_name, price, middle) <= player["gold"]:
+            quantity = middle
+        else:
+            too_many = middle
+
+    # With no money for even one, buy_goods says what one costs.
+    return buy_goods(player, item_name, max(1, quantity))
 
 
 def sell_goods(player, item_name, quantity):
@@ -291,6 +315,8 @@ def _perform(action, player, item_name, quantity, destination):
 
     if action == "Buy":
         return buy_goods(player, item_name, quantity)
+    if action == "BuyMax":
+        return buy_max(player, item_name)
     if action == "Sell":
         return sell_goods(player, item_name, quantity)
     if action == "SellAll":

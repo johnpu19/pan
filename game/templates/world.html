@@ -259,6 +259,7 @@
             {{ select("item_name", market.keys() | list) }}
             <input type="number" name="quantity" value="1" min="1" style="width:50px">
             <button type="submit" name="action" value="Buy">Buy</button>
+            <button type="submit" name="action" value="BuyMax" title="As much as you can carry and afford">Buy max</button>
             <button type="submit" name="action" value="Sell">Sell</button>
         </form>
         <form method="post" action="{{ url_for('action') }}">

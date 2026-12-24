@@ -61,16 +61,21 @@ def remove_goods(player, item_name, quantity):
         player["trade_inventory"][item_name] -= quantity - from_camels
 
 
+def describe_goods(goods):
+    """{"Silk": 3} becomes "3 Silk"."""
+    return ", ".join(f"{quantity} {good}" for good, quantity in goods.items())
+
+
 def lose_cargo(player, fraction):
-    """Lose part of every good on the camels. Returns a description, or ""."""
-    lost = []
+    """Lose part of every good on the camels. Returns {good: amount lost}."""
+    lost = {}
 
     for item_name, quantity in list(player["caravan"]["cargo"].items()):
         amount = ceil(quantity * fraction)
         _change_cargo(player, item_name, -amount)
-        lost.append(f"{amount} {item_name}")
+        lost[item_name] = amount
 
-    return ", ".join(lost)
+    return lost
 
 
 def buy_camel(player, quantity=1):

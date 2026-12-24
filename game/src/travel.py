@@ -6,6 +6,7 @@ from .money import format_money
 from .player import DEFAULT_TRAVEL
 from .roads import effective_danger
 from .rooms import SWIFT_DAYS
+from .stolen import pick_up_goods
 from .travel_events import roll_travel_event
 from .world import record_event
 
@@ -110,6 +111,7 @@ def continue_travel(player):
         )
         messages.append(f"You arrive in {MAP[player['city']]['name']}.")
         messages += add_xp(player, travel["distance"] * XP_PER_DAY)
+        messages += pick_up_goods(player)
     elif at_halfway(player):
         messages += stop_at_halfway(player)
     elif not event_message:

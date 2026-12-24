@@ -10,12 +10,13 @@ from .bandits import (
     beat_bandit,
     is_at_large,
 )
-from .caravan import caravan_cargo_total, lose_cargo
+from .caravan import caravan_cargo_total, describe_goods, lose_cargo
 from .combat import fight, fight_scene
 from .data import ALL_GOODS
 from .enemies import a_foe, foe_first, the_foe
 from .money import format_money
 from .roads import road_fight_result
+from .stolen import bandit_takes, return_stolen_goods
 from .utils import compute_total_stats
 from .world import earn_rep, event_place, record_event, road_id
 
@@ -103,6 +104,14 @@ def _record(player, kind, text, enemy, **data):
     )
 
 
+def _rob(player, fraction, bandit_id):
+    """Take cargo from the camels. A named bandit keeps it. Returns a description."""
+    lost = lose_cargo(player, fraction)
+    if bandit_id:
+        bandit_takes(bandit_id, player["id"], lost)
+    return describe_goods(lost)
+
+
 def resolve_encounter(player, action):
     travel = player["travel"]
     encounter = travel["encounter"]
@@ -141,11 +150,14 @@ def resolve_encounter(player, action):
         damage = max(1, player["current_health"] // 5)
         player["current_health"] = max(1, player["current_health"] - damage)
         message = f"You get away from {the_foe(enemy)}, but lose {damage} health."
-        lost = lose_cargo(player, 0.25)
+        lost = _rob(player, 0.25, bandit_id)
         _record(player, "encounter",
                 f"barely got away from {a_foe(enemy)}", enemy,
                 outcome="hurt", cargo_lost=lost)
-        return message + (f"\nCargo lost on the way: {lost}." if lost else "")
+        if lost:
+            message += f"\nCargo lost on the way: {lost}."
+            message += f" {enemy} keeps it until he is beaten." if bandit_id else ""
+        return message
 
     opening = f"You stand and fight {the_foe(enemy)} on the {travel['route_name']}."
     if travel["escort"]:
@@ -161,18 +173,21 @@ def resolve_encounter(player, action):
         _record(player, "fight", f"drove off {a_foe(enemy)}", enemy, won=True)
         if bandit_id:
             beat_bandit(player, bandit_id, enemy)
-        notes = road_fight_result(player, a_foe(enemy), won=True, tell=not bandit_id)
+        notes = return_stolen_goods(player, bandit_id) if bandit_id else []
+        notes += road_fight_result(player, a_foe(enemy), won=True, tell=not bandit_id)
         for city_id in (travel["from"], travel["to"]):
             notes += earn_rep(player, city_id, 1)
         return fight_scene(player, result, opening, notes=notes)
 
     gold_lost = player["gold"] // 5
     player["gold"] -= gold_lost
-    lost = lose_cargo(player, 0.5)
+    lost = _rob(player, 0.5, bandit_id)
     _record(player, "fight", f"was robbed by {a_foe(enemy)}", enemy,
             won=False, gold_lost=gold_lost, cargo_lost=lost)
     losses = [f"You lose {format_money(gold_lost)}."]
     if lost:
         losses.append(f"Cargo lost from your camels: {lost}.")
+        if bandit_id:
+            losses.append(f"{enemy} keeps it until he is beaten.")
     losses += road_fight_result(player, a_foe(enemy), won=False)
     return fight_scene(player, result, opening, losses=losses)

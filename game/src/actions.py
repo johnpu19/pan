@@ -39,6 +39,7 @@ from .map import MAP
 from .money import format_money
 from .player import normalize_player
 from .prices import move_price, percent_from_normal, trade_total
+from .stolen import pick_up_goods
 from .travel import continue_travel, start_travel
 from .utils import compute_total_stats, normal_prices
 from .world import earn_rep, event_place, record_event
@@ -55,6 +56,7 @@ CITY_ONLY_ACTIONS = {
     "BuyMax": "trade",
     "Sell": "trade",
     "SellAll": "trade",
+    "PickUp": "pick up goods",
     "Rest": "rest at a caravanserai",
     "Visit Healer": "visit a hakim",
     "Train": "train",
@@ -329,6 +331,8 @@ def _perform(action, player, item_name, quantity, destination):
     if action == "Continue Travel":
         return continue_travel(player)
 
+    if action == "PickUp":
+        return "\n".join(pick_up_goods(player)) or "Nothing is waiting for you here."
     if action == "Hunt":
         return hunt(player)
     if action == "Fight":

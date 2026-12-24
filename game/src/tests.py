@@ -27,6 +27,7 @@ from .money import format_money
 from .prices import get_pressure, move_price, percent_from_normal, price_trend
 from .player import clean_name, create_new_player, load_player, normalize_player
 from .rooms import ROOMS, get_rooms, true_rumour
+from .stolen import stolen_from, waiting_goods
 from .storage import data_folder, delete_save, execute, load_save, transaction, write_save
 from .utils import compute_total_stats, get_market, get_trade_bonus
 from .roads import (
@@ -1327,6 +1328,102 @@ class BanditTests(BanditTest):
             result = fight(new_player(), "Desert Bandit", enemy=bandit_enemy("Zahir the Grey", "Quick"))
             self.assertNotIn("the Zahir", " ".join(result.log))
         self.assertEqual(len(set(NAMES)), len(NAMES))
+
+
+class StolenGoodsTests(BanditTest):
+    def setUp(self):
+        super().setUp()
+        put_bandit()
+
+    def loaded(self, player_id="a", name="Jan", progress=1):
+        player = self.on_tigris(create_new_player(player_id, name), progress)
+        player["caravan"] = {"camels": 2, "cargo": {"Silk": 10, "Dates": 5}}
+        return player
+
+    def test_he_keeps_what_he_takes_and_you_get_it_back(self):
+        message, player = self.meet(self.loaded(), won=False)
+        self.assertIn("Zahir the Grey keeps it until he is beaten", message["text"])
+        self.assertEqual(player["caravan"]["cargo"], {"Silk": 5, "Dates": 2})
+        self.assertEqual(stolen_from("a"), [
+            {"bandit": "Zahir the Grey", "road_id": "baghdad-mosul",
+             "goods": {"Dates": 3, "Silk": 5}}])
+
+        self.now += 60 * DAY
+        self.on_tigris(player)
+        gold = player["gold"]
+        message, player = self.meet(player, won=True)
+        self.assertIn("You get back 3 Dates, 5 Silk.", message["text"])
+        self.assertEqual(goods_owned(player, "Silk"), 10)
+        self.assertEqual(goods_owned(player, "Dates"), 5)
+        self.assertEqual(player["gold"], gold)  # no finder's reward for your own
+        self.assertEqual((stolen_from("a"), waiting_goods("a")), ([], {}))
+
+    def test_a_failed_escape_counts_too(self):
+        with patch("src.encounters.random.randint", return_value=100):
+            message, _ = self.meet(self.loaded(), action="RoadFlee")
+        self.assertIn("keeps it until he is beaten", message)
+        self.assertEqual(stolen_from("a")[0]["goods"], {"Dates": 2, "Silk": 3})
+
+    def test_ordinary_robbers_keep_nothing(self):
+        player = on_the_road(self.loaded())
+        with patch("src.encounters.fight", return_value=FightResult(False)):
+            handle_action("RoadFight", player)
+        self.assertEqual(stolen_from("a"), [])
+
+    def test_someone_else_beats_him(self):
+        self.meet(self.loaded(), won=False)  # Silk 5 * 30 + Dates 3 * 8 = 174
+        _, sara = self.meet(self.on_tigris(create_new_player("b", "Sara")), won=True)
+        self.assertEqual(sara["gold"], 135)
+        self.assertEqual(goods_owned(sara, "Silk"), 0)
+        self.assertEqual(waiting_goods("a"), {"baghdad": {"Dates": 3, "Silk": 5}})
+        self.assertEqual(waiting_goods("b"), {})
+
+    def test_the_reward_is_capped(self):
+        player = self.loaded()
+        player["caravan"] = {"camels": 20, "cargo": {"Silk": 200}}
+        self.meet(player, won=False)
+        _, sara = self.meet(self.on_tigris(create_new_player("b", "Sara")), won=True)
+        self.assertEqual(sara["gold"], 200)
+
+    def test_goods_wait_in_the_nearer_city(self):
+        for progress, city in ((1, "baghdad"), (2, "mosul")):
+            put_bandit()
+            execute("DELETE FROM waiting_goods")
+            self.meet(self.loaded(), won=False)
+            self.meet(self.on_tigris(create_new_player("b", "Sara"), progress), won=True)
+            self.assertEqual(list(waiting_goods("a")), [city])
+
+    def test_what_does_not_fit_waits_too(self):
+        _, player = self.meet(self.loaded(), won=False)
+        player["caravan"] = {"camels": 0, "cargo": {}}
+        player["trade_inventory"]["Spices"] = 6
+        self.on_tigris(player)
+        message, player = self.meet(player, won=True)
+        self.assertEqual(goods_owned(player, "Dates") + goods_owned(player, "Silk"), 4)
+        self.assertEqual(waiting_goods("a"), {"baghdad": {"Silk": 4}})
+        self.assertIn("No room for 4 Silk: it waits for you in Baghdad", message["text"])
+
+    def test_picked_up_on_arrival_and_by_button(self):
+        execute("INSERT INTO waiting_goods VALUES ('mosul', 'a', 'Silk', 14)")
+        player = self.on_tigris(progress=2)
+        self.now += 300 * DAY
+        self.assertIn("while traveling", handle_action("PickUp", player)[0])
+        with quiet_road():
+            message, player = handle_action("Continue Travel", player)
+        self.assertIn("You pick up your goods: 10 Silk.", message)
+        self.assertEqual(waiting_goods("a"), {"mosul": {"Silk": 4}})
+        self.assertIn("No room", handle_action("PickUp", player)[0])
+        _, player = handle_action("Sell", player, "Silk", 10)
+        _, player = handle_action("PickUp", player)
+        self.assertEqual(goods_owned(player, "Silk"), 4)
+        self.assertEqual(waiting_goods("a"), {})
+        self.assertIn("Nothing is waiting", handle_action("PickUp", player)[0])
+
+    def test_deleting_a_character_clears_their_goods(self):
+        self.meet(self.loaded(), won=False)
+        execute("INSERT INTO waiting_goods VALUES ('mosul', 'a', 'Silk', 14)")
+        delete_save("a")
+        self.assertEqual((stolen_from("a"), waiting_goods("a")), ([], {}))
 
 
 class LevelTests(GameTest):

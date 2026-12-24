@@ -55,6 +55,21 @@ SCHEMA = (
         appeared_at INTEGER NOT NULL,
         beaten_at   INTEGER
     )""",
+    # Players' goods held by a bandit, and goods waiting in a city, see stolen.py.
+    """CREATE TABLE IF NOT EXISTS stolen_goods (
+        bandit_id INTEGER NOT NULL,
+        player_id TEXT NOT NULL,
+        good      TEXT NOT NULL,
+        quantity  INTEGER NOT NULL,
+        PRIMARY KEY (bandit_id, player_id, good)
+    )""",
+    """CREATE TABLE IF NOT EXISTS waiting_goods (
+        city_id   TEXT NOT NULL,
+        player_id TEXT NOT NULL,
+        good      TEXT NOT NULL,
+        quantity  INTEGER NOT NULL,
+        PRIMARY KEY (city_id, player_id, good)
+    )""",
     # One inn per player, see caravanserai.py. Income is paid up to income_at.
     """CREATE TABLE IF NOT EXISTS caravanserais (
         player_id     TEXT PRIMARY KEY,
@@ -153,7 +168,9 @@ def clear_message(save_id):
 
 
 def delete_save(save_id):
-    """Removes the player, their standing and inn. Their events stay as history."""
+    """Removes the player and all they own. Their events stay as history."""
+    execute("DELETE FROM stolen_goods WHERE player_id = ?", (save_id,))
+    execute("DELETE FROM waiting_goods WHERE player_id = ?", (save_id,))
     execute("DELETE FROM caravanserai_rooms WHERE player_id = ?", (save_id,))
     execute("DELETE FROM caravanserais WHERE player_id = ?", (save_id,))
     execute("DELETE FROM reputation WHERE player_id = ?", (save_id,))

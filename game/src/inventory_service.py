@@ -72,6 +72,36 @@ def find_item_location(player, instance_id):
     return None
 
 
+def item_price(template):
+    """What a merchant pays for this item."""
+    return max(1, template.get("value", 0) // 2)
+
+
+def loot(player):
+    """{instance id: price} of everything that can be sold and is not equipped."""
+    equipped = set(player["equipment"].values())
+    prices = {}
+    for instance_id in player["inventory_ids"]:
+        item = player["owned_items"].get(instance_id)
+        template = get_template(item["template_id"]) if item else None
+        if template and instance_id not in equipped:
+            prices[instance_id] = item_price(template)
+    return prices
+
+
+def sell_all_loot(player):
+    prices = loot(player)
+    if not prices:
+        return "You have no loot to sell."
+
+    for instance_id in prices:
+        del player["owned_items"][instance_id]
+    player["inventory_ids"] = [i for i in player["inventory_ids"] if i not in prices]
+    total = sum(prices.values())
+    player["gold"] += total
+    return f"Sold {len(prices)} item(s) for {format_money(total)}."
+
+
 def sell_item(player, instance_id):
     item = player["owned_items"].get(instance_id)
     if item is None:
@@ -90,7 +120,7 @@ def sell_item(player, instance_id):
     else:
         player["equipment"][location] = None
 
-    sell_price = max(1, template.get("value", 0) // 2)
+    sell_price = item_price(template)
     player["gold"] += sell_price
 
     del player["owned_items"][instance_id]

@@ -27,7 +27,13 @@ from .combat import fight, fight_scene
 from .data import SPECIALTIES
 from .encounters import resolve_encounter
 from .enemies import CITY_ENEMIES, with_article
-from .inventory_service import drop_item, equip_item, sell_item, unequip_item
+from .inventory_service import (
+    drop_item,
+    equip_item,
+    sell_all_loot,
+    sell_item,
+    unequip_item,
+)
 from .levels import add_xp
 from .map import MAP
 from .money import format_money
@@ -312,6 +318,8 @@ def _perform(action, player, item_name, quantity, destination):
         return unequip_item(player, item_name)[1]
     if action == "SellItem":
         return sell_item(player, item_name)[1]
+    if action == "SellLoot":
+        return sell_all_loot(player)
     if action == "DropItem":
         return drop_item(player, item_name)[1]
 

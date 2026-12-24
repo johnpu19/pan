@@ -1,5 +1,7 @@
 import os
+import time
 import uuid
+from datetime import timedelta
 from functools import wraps
 from math import ceil
 
@@ -29,17 +31,24 @@ from src.caravanserai import inn_panel, inns_on_map
 from src.data import SPECIALTIES
 from src.encounters import flee_chance
 from src.enemies import CITY_ENEMIES
+from src.inventory_service import loot
 from src.items import ITEM_TEMPLATES
 from src.levels import ESCORT_LEVEL, MAX_LEVEL, max_camels, xp_needed
 from src.map import MAP
 from src.money import format_money
-from src.player import create_new_player, load_player
+from src.player import (
+    MAX_NAME_LENGTH,
+    clean_name,
+    create_new_player,
+    list_characters,
+    load_player,
+)
 from src.prices import MAX_PERCENT, RECOVERY_PERCENT_PER_DAY
 from src.roads import all_road_dangers
 from src.rooms import player_title
 from src.storage import (
     clear_message,
-    delete_save,
+    data_folder,
     load_secret_key,
     transaction,
     write_save,
@@ -51,9 +60,9 @@ from src.world import get_rep, recent_events, recent_road_events, rep_tier, road
 PAGES = ("character", "world", "market", "caravan")
 
 app = Flask(__name__)
-os.makedirs(app.instance_path, exist_ok=True)
-app.secret_key = load_secret_key(app.instance_path)
-app.config["DATABASE"] = os.path.join(app.instance_path, "game.db")
+app.secret_key = load_secret_key(data_folder())
+app.config["DATABASE"] = os.path.join(data_folder(), "game.db")
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=365)
 app.jinja_env.filters["money"] = format_money
 
 SLOT_EMOJI = {"weapon": "⚔️", "head": "🪖", "chest": "🧥", "ring": "💍"}
@@ -80,17 +89,17 @@ def in_transaction(view):
 
 
 def get_player():
-    """Returns (player, message waiting to be shown)."""
+    """Returns (player, message waiting to be shown), or None without a character."""
     save_id = session.get("save_id")
-    save = load_player(save_id) if save_id else None
+    return load_player(save_id) if save_id else None
 
-    if save is None:
-        session["save_id"] = uuid.uuid4().hex
-        player = create_new_player(session["save_id"])
-        write_save(session["save_id"], player)
-        return player, None
 
-    return save
+def play(save_id):
+    """Make this browser play the given character, and remember it for a year."""
+    session.clear()
+    session.permanent = True
+    session["save_id"] = save_id
+    return redirect(url_for("world"))
 
 
 def city_strip(player, standing, available_destinations):
@@ -123,7 +132,11 @@ def city_strip(player, standing, available_destinations):
 
 @in_transaction
 def render_page(page, **extra):
-    player, message = get_player()
+    save = get_player()
+    if save is None:
+        return redirect(url_for("start"))
+
+    player, message = save
     if message:
         clear_message(session["save_id"])
 
@@ -160,9 +173,74 @@ def render_page(page, **extra):
     )
 
 
+# The start screen is for local play only. It shows every character to anyone
+# who opens it, with no password. Before the game goes online it needs real
+# logins, and each account may then only see and play its own characters.
+def start_screen(error=None):
+    page = render_template(
+        "start.html",
+        saves=list_characters(),
+        current=session.get("save_id"),
+        error=error,
+        MAX_NAME_LENGTH=MAX_NAME_LENGTH,
+    )
+    return page, 400 if error else 200
+
+
+@app.route("/start")
+@in_transaction
+def start():
+    return start_screen()
+
+
+@app.route("/start/continue", methods=["POST"])
+@in_transaction
+def continue_game():
+    save_id = request.form.get("save_id")
+    save = load_player(save_id)
+    if save is None:
+        return start_screen("That character no longer exists.")
+
+    player, message = save
+    player["last_played"] = int(time.time())
+    write_save(save_id, player, message)
+    return play(save_id)
+
+
+@app.route("/start/new", methods=["POST"])
+@in_transaction
+def new_character():
+    name = clean_name(request.form.get("name"))
+    if not name:
+        return start_screen("Type a name for your character.")
+
+    save_id = uuid.uuid4().hex
+    player = create_new_player(save_id, name)
+    player["last_played"] = int(time.time())
+    write_save(save_id, player)
+    return play(save_id)
+
+
+@app.route("/start/rename", methods=["POST"])
+@in_transaction
+def rename_character():
+    save_id = request.form.get("save_id")
+    name = clean_name(request.form.get("name"))
+    save = load_player(save_id)
+    if save is None:
+        return start_screen("That character no longer exists.")
+    if not name:
+        return start_screen("A character needs a name.")
+
+    player, message = save
+    player["name"] = name
+    write_save(save_id, player, message)
+    return redirect(url_for("start"))
+
+
 @app.route("/character")
 def character():
-    return render_page("character")
+    return render_page("character", loot=loot)
 
 
 @app.route("/")
@@ -217,7 +295,10 @@ def market():
 @app.route("/action", methods=["POST"])
 @in_transaction
 def action():
-    player, _ = get_player()
+    save = get_player()
+    if save is None:
+        return redirect(url_for("start"))
+    player, _ = save
 
     return_to = request.form.get("return_to")
     if return_to not in PAGES:
@@ -235,6 +316,7 @@ def action():
         quantity=quantity,
         destination=request.form.get("destination"),
     )
+    player["last_played"] = int(time.time())
     write_save(session["save_id"], player, message)
 
     # Save all submitted form values so the page can restore dropdowns on reload.
@@ -248,15 +330,6 @@ def action():
     session["last_form"] = last_form
 
     return redirect(url_for(return_to))
-
-
-@app.route("/reset")
-@in_transaction
-def reset():
-    if "save_id" in session:
-        delete_save(session["save_id"])
-    session.clear()
-    return redirect(url_for("world"))
 
 
 if __name__ == "__main__":

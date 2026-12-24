@@ -3,22 +3,28 @@
 import os
 import random
 import tempfile
+import time
 import unittest
+from email.utils import parsedate_to_datetime
 from unittest.mock import patch
+
+# Tests must never touch the real saves in the home folder.
+_test_data = tempfile.TemporaryDirectory()
+os.environ["CARAVANS_DATA"] = _test_data.name
 
 from .actions import handle_action
 from .caravanserai import at_halfway, get_inn
 from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
 from .data import CITIES, SPECIALTIES
-from .items import create_item_instance
+from .items import ITEM_TEMPLATES, create_item_instance
 from .levels import add_xp
 from .map import MAP
 from .money import format_money
 from .prices import get_pressure, move_price, percent_from_normal, price_trend
-from .player import create_new_player, load_player, normalize_player
+from .player import clean_name, create_new_player, load_player, normalize_player
 from .rooms import ROOMS, get_rooms, true_rumour
-from .storage import delete_save, execute, load_save, transaction, write_save
+from .storage import data_folder, delete_save, execute, load_save, transaction, write_save
 from .utils import compute_total_stats, get_market, get_trade_bonus
 from .roads import (
     MAX_OFFSET,
@@ -137,6 +143,53 @@ class StatsTests(GameTest):
     def test_new_character_can_beat_mercenary(self):
         wins = sum(fight(new_player(), "Mercenary").won for _ in range(300))
         self.assertGreater(wins, 150)
+
+
+def give(player, template_id):
+    item = create_item_instance(template_id)
+    player["owned_items"][item["instance_id"]] = item
+    player["inventory_ids"].append(item["instance_id"])
+    return item["instance_id"]
+
+
+class LootTests(GameTest):
+    def test_sells_everything_but_equipped_items(self):
+        player = give_and_equip(new_player(), "steel_saber")
+        player = give_and_equip(player, "copper_ring")
+        give(player, "steel_saber")  # the same kind as the equipped one
+        give(player, "copper_ring")
+        give(player, "iron_helm")
+        equipment = dict(player["equipment"])
+        message, player = handle_action("SellLoot", player)
+        self.assertEqual(player["gold"], 100 + 50 + 15 + 27)
+        self.assertEqual(message, "Sold 3 item(s) for 4 dinars 12 dirhams.")
+        self.assertEqual(player["equipment"], equipment)
+        self.assertEqual(player["inventory_ids"], [])
+        self.assertEqual(set(player["owned_items"]),
+                         {item for item in equipment.values() if item})
+
+    def test_an_equipped_item_listed_twice_is_still_kept(self):
+        player = give_and_equip(new_player(), "steel_saber")
+        saber = player["equipment"]["weapon"]
+        player["inventory_ids"].append(saber)  # a damaged save
+        message, player = handle_action("SellLoot", player)
+        self.assertIn("no loot", message)
+        self.assertIn(saber, player["owned_items"])
+
+    def test_nothing_to_sell_and_unknown_items(self):
+        player = new_player()
+        self.assertIn("no loot", handle_action("SellLoot", player)[0])
+        player["inventory_ids"].append("missing")
+        self.assertIn("no loot", handle_action("SellLoot", player)[0])
+        self.assertEqual(player["gold"], 100)
+
+    def test_pays_the_same_as_selling_one_by_one(self):
+        together, one_by_one = new_player(), new_player()
+        for template_id in ITEM_TEMPLATES:
+            give(together, template_id)
+            handle_action("SellItem", one_by_one, give(one_by_one, template_id))
+        _, together = handle_action("SellLoot", together)
+        self.assertEqual(together["gold"], one_by_one["gold"])
 
 
 class EconomyTests(GameTest):
@@ -1102,8 +1155,8 @@ class LevelTests(GameTest):
         self.assertTrue(player["travel"]["escort"])
 
 
-class PageTests(unittest.TestCase):
-    """The pages themselves, through Flask's test client."""
+class WebTest(unittest.TestCase):
+    """Flask's test client, playing a new character in its own database."""
 
     def setUp(self):
         import app as web
@@ -1116,9 +1169,12 @@ class PageTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.client = web.app.test_client()
-        self.client.get("/")
+        self.save_id = self.new_character("Traveler")
+
+    def new_character(self, name):
+        self.client.post("/start/new", data={"name": name})
         with self.client.session_transaction() as session:
-            self.save_id = session["save_id"]
+            return session["save_id"]
 
     def change(self, update):
         """Edit the saved player, or the world, directly in the database."""
@@ -1132,6 +1188,8 @@ class PageTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         return response.get_data(as_text=True)
 
+
+class PageTests(WebTest):
     def test_home_is_the_map_with_the_city_panel(self):
         html = self.page("/")
         self.assertIn('id="game-map"', html)
@@ -1351,20 +1409,144 @@ class PageTests(unittest.TestCase):
         self.assertIn("<title>Your caravanserai</title>", html)
 
         # Another player sees the inn too, but not as their own.
-        self.client.get("/reset")
-        self.page("/")
+        self.new_character("Sara")
         with transaction(self.database):
             execute("INSERT INTO caravanserais (player_id, road_id, built_at, income_at) "
                     "VALUES ('b', 'aleppo-mosul', 0, 0)")
         self.assertIn("<title>A caravanserai</title>", self.page("/"))
 
-    def test_reset_lands_on_the_map(self):
-        self.assertEqual(self.client.get("/reset").headers["Location"], "/world")
+    def test_sell_all_loot_shows_the_total_first(self):
+        self.assertNotIn("SellLoot", self.page("/character"))
+        self.change(lambda player: (give(player, "steel_saber"), give(player, "iron_helm")))
+        html = self.page("/character")
+        self.assertIn("Sell all loot (2 item(s), 3 dinars 17 dirhams)", html)
+        self.assertIn("confirm('Sell 2 item(s) for 3 dinars 17 dirhams?", html)
+        response = self.client.post(
+            "/action", data={"action": "SellLoot", "return_to": "character"})
+        self.assertEqual(response.headers["Location"], "/character")
+        self.assertIn("Sold 2 item(s) for 3 dinars 17 dirhams.", self.page("/character"))
+
+    def test_opening_reset_no_longer_deletes_the_character(self):
+        self.assertEqual(self.client.get("/reset").status_code, 404)
+        with transaction(self.database):
+            self.assertIsNotNone(load_save(self.save_id))
 
     @staticmethod
     def strip(html):
         start = html.index('<div class="strip">')
         return html[start:html.index("</div>", start)]
+
+
+class StartScreenTests(WebTest):
+    def saves(self):
+        with transaction(self.database):
+            return execute("SELECT COUNT(*) FROM saves").fetchone()[0]
+
+    def test_without_a_character_every_page_leads_to_the_start_screen(self):
+        visitor = self.web.app.test_client()
+        for path in ("/", "/world", "/market", "/caravan", "/character"):
+            self.assertEqual(visitor.get(path).headers["Location"], "/start")
+        response = visitor.post("/action", data={"action": "Rest"})
+        self.assertEqual(response.headers["Location"], "/start")
+        self.assertEqual(self.saves(), 1)  # looking around creates nothing
+
+    def test_lists_characters_last_played_first(self):
+        def put(save_id, **data):
+            with transaction(self.database):
+                write_save(save_id, data)
+
+        with transaction(self.database):
+            delete_save(self.save_id)
+        put("old", name="Omar", level=6, city="mosul")
+        with transaction(self.database):
+            execute("INSERT INTO events (ts, kind, player_id, summary) "
+                    "VALUES (1000000, 'trade', 'old', 'x')")
+        put("new", name="Sara", level=2, city="aleppo", last_played=2_000_000)
+        put("idle", name="Zayd")
+        html = self.page("/start")
+        names = [html.index(f"<strong>{name}</strong>") for name in ("Sara", "Omar", "Zayd")]
+        self.assertEqual(names, sorted(names))
+        for text in ("Level 6, Mosul", "Level 2, Aleppo", "Last played: never"):
+            self.assertIn(text, html)
+        self.assertEqual(html.count("1970"), 2)
+
+    def test_a_traveling_character_shows_the_road(self):
+        self.change(lambda player: at_inn_site(player))
+        self.assertIn("Level 3, on the Tigris road to Mosul", self.page("/start"))
+
+    def test_continue_switches_character(self):
+        other = self.new_character("Sara")
+        self.assertIn("Sara", self.page("/"))
+        response = self.client.post("/start/continue", data={"save_id": self.save_id})
+        self.assertEqual(response.headers["Location"], "/world")
+        self.assertIn('topbar-name">Traveler<', self.page("/"))
+        self.assertNotEqual(other, self.save_id)
+        self.assertEqual(self.saves(), 2)
+
+    def test_continue_with_an_unknown_save(self):
+        for data in ({}, {"save_id": "nobody"}):
+            response = self.client.post("/start/continue", data=data)
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("no longer exists", response.get_data(as_text=True))
+
+    def test_playing_updates_last_played(self):
+        later = int(time.time()) + 1000
+        with patch("app.time.time", return_value=later):
+            self.client.post("/action", data={"action": "Rest"})
+        with transaction(self.database):
+            self.assertEqual(load_player(self.save_id)[0]["last_played"], later)
+
+    def test_new_character_needs_a_name(self):
+        for name in ("", "   ", "\n"):
+            response = self.client.post("/start/new", data={"name": name})
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.saves(), 1)
+
+    def test_names_are_cleaned_and_escaped(self):
+        self.assertEqual(clean_name("  Ibn \t Battuta\n"), "Ibn Battuta")
+        self.assertEqual(len(clean_name("x" * 99)), 30)
+        self.new_character("<b>Jan</b>")
+        for path in ("/start", "/"):
+            html = self.page(path)
+            self.assertIn("&lt;b&gt;Jan&lt;/b&gt;", html)
+            self.assertNotIn("<b>Jan", html)
+
+    def test_rename(self):
+        self.change(lambda player: player.update(gold=77))
+        self.client.post("/start/rename", data={"save_id": self.save_id, "name": "Jan"})
+        with transaction(self.database):
+            player, _ = load_player(self.save_id)
+        self.assertEqual((player["name"], player["gold"]), ("Jan", 77))
+        response = self.client.post(
+            "/start/rename", data={"save_id": self.save_id, "name": " "})
+        self.assertEqual(response.status_code, 400)
+
+    def test_the_cookie_lasts_a_year(self):
+        response = self.client.post("/start/new", data={"name": "Jan"})
+        expires = parsedate_to_datetime(
+            response.headers["Set-Cookie"].split("Expires=")[1].split(";")[0])
+        days = (expires.timestamp() - time.time()) / DAY
+        self.assertAlmostEqual(days, 365, delta=0.1)
+
+
+class DataFolderTests(unittest.TestCase):
+    def test_one_folder_in_the_home_directory(self):
+        with tempfile.TemporaryDirectory() as home, \
+                patch.dict(os.environ, HOME=home):
+            del os.environ["CARAVANS_DATA"]
+            folder = data_folder()
+            self.assertEqual(folder, os.path.join(home, ".caravans-of-baghdad"))
+            self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
+
+    def test_the_folder_can_be_chosen(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.dict(os.environ, CARAVANS_DATA=folder):
+            self.assertEqual(data_folder(), folder)
+
+    def test_the_app_uses_it(self):
+        import app as web
+        self.assertEqual(web.app.config["DATABASE"], os.path.join(_test_data.name, "game.db"))
+        self.assertTrue(os.path.isfile(os.path.join(_test_data.name, "secret_key")))
 
 
 class SaveTests(GameTest):

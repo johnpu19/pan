@@ -93,6 +93,15 @@ def execute(sql, parameters=()):
     return _connection.get().execute(sql, parameters)
 
 
+def data_folder():
+    """The one folder for the database and secret key, for every copy of the game."""
+    folder = os.environ.get("CARAVANS_DATA") or os.path.join(
+        os.path.expanduser("~"), ".caravans-of-baghdad"
+    )
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    return folder
+
+
 def load_save(save_id):
     """Returns (player dict, message), or None if there is no such save."""
     row = execute(
@@ -121,6 +130,15 @@ def write_save(save_id, player, message=None):
     )
 
 
+def all_saves():
+    """[(save id, player dict, time of their latest event or None)]"""
+    rows = execute(
+        "SELECT id, player, (SELECT MAX(ts) FROM events WHERE player_id = saves.id) "
+        "FROM saves"
+    ).fetchall()
+    return [(save_id, json.loads(player), ts) for save_id, player, ts in rows]
+
+
 def clear_message(save_id):
     execute("UPDATE saves SET message = NULL WHERE id = ?", (save_id,))
 
@@ -133,12 +151,12 @@ def delete_save(save_id):
     execute("DELETE FROM saves WHERE id = ?", (save_id,))
 
 
-def load_secret_key(instance_path):
+def load_secret_key(folder):
     """SECRET_KEY from the environment, or a random key kept outside git."""
     if os.environ.get("SECRET_KEY"):
         return os.environ["SECRET_KEY"]
 
-    path = os.path.join(instance_path, "secret_key")
+    path = os.path.join(folder, "secret_key")
     try:
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:

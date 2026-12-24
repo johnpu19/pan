@@ -70,6 +70,14 @@
 
     <div class="section">
         <h3>Item Inventory</h3>
+        {% if loot %}
+            {% set loot_total = loot.values() | sum | money %}
+            <form method="post" action="{{ url_for('action') }}"
+                onsubmit="return confirm('Sell {{ loot | length }} item(s) for {{ loot_total }}? Equipped items are kept.')">
+                <input type="hidden" name="return_to" value="character">
+                <button type="submit" name="action" value="SellLoot">Sell all loot ({{ loot | length }} item(s), {{ loot_total }})</button>
+            </form>
+        {% endif %}
         <ul>
             {% if player.inventory_ids %}
                 {% for item_id in player.inventory_ids %}

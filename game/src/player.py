@@ -21,6 +21,7 @@ DEFAULT_TRAVEL = {
     "danger": 0,
     "route_name": None,
     "escort": False,
+    "inn_rested": False,  # one free rest per journey, see caravanserai.py
     "encounter": None,  # {"enemy": name, "toll": dirhams or None}
 }
 

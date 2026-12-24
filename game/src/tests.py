@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from .actions import handle_action
-from .caravanserai import at_halfway
+from .caravanserai import at_halfway, get_inn
 from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
 from .data import CITIES, SPECIALTIES, price_trend
@@ -494,6 +494,237 @@ class HalfwayTests(GameTest):
             message, player = handle_action("Continue Travel", player)
         self.assertFalse(at_halfway(player))
         self.assertNotIn("halfway", message)
+
+
+DAY = 24 * 60 * 60
+
+
+def at_inn_site(player, start="baghdad", end="mosul"):
+    """Put the player at the halfway point, able to build there."""
+    route = MAP[start]["connections"][end]
+    player.update(level=3, gold=1000)
+    player["travel"].update(
+        {"active": True, "from": start, "to": end, "distance": route["distance"],
+         "progress": (route["distance"] + 1) // 2, "danger": route["danger"],
+         "route_name": route["route_name"], "encounter": None, "inn_rested": False}
+    )
+    return player
+
+
+class InnTest(GameTest):
+    """A clock the test can move, and Jan with an inn on the Tigris road."""
+
+    def setUp(self):
+        super().setUp()
+        self.now = 1_000_000
+        clock = patch("time.time", side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        change_rep("a", "mosul", 15)
+        self.player = at_inn_site(new_player())
+
+    def act(self, action, item_name=None, quantity=1):
+        message, self.player = handle_action(action, self.player, item_name, quantity)
+        return message
+
+    def arrive(self):
+        """Walk the step that reaches the inn."""
+        self.player["travel"]["progress"] -= 1
+        with quiet_road():
+            return self.act("Continue Travel")
+
+
+class InnBuildTests(InnTest):
+    def test_build(self):
+        self.act("BuildInn")
+        self.assertEqual(self.player["gold"], 200)
+        self.assertEqual(get_inn("a")["road_id"], "baghdad-mosul")
+        for city in ("baghdad", "mosul"):
+            self.assertEqual(recent_events(city, 1)[0]["summary"],
+                             "Jan opened a caravanserai on the Tigris road.")
+
+    def refused(self, reason):
+        gold = self.player["gold"]
+        self.assertIn(reason, self.act("BuildInn"))
+        self.assertIsNone(get_inn("a"))
+        self.assertEqual(self.player["gold"], gold)
+
+    def test_needs_level(self):
+        self.player["level"] = 2
+        self.refused("level 3")
+
+    def test_needs_standing_at_one_end(self):
+        change_rep("a", "mosul", -1)
+        change_rep("a", "aleppo", 50)  # not on this road
+        self.refused("Known standing (15) in Baghdad or Mosul")
+
+    def test_needs_money(self):
+        self.player["gold"] = 799
+        self.refused("40 dinars")
+
+    def test_needs_the_halfway_point(self):
+        self.player["travel"]["progress"] = 1
+        self.refused("halfway point")
+        self.player["travel"] = new_player()["travel"]
+        self.refused("halfway point")
+
+    def test_one_per_player_but_many_per_road(self):
+        self.act("BuildInn")
+        self.player = at_inn_site(self.player, "aleppo", "mosul")
+        self.assertIn("already own", self.act("BuildInn"))
+        self.assertEqual(self.player["gold"], 1000)
+
+        other = at_inn_site(create_new_player("b", "Sara"), "mosul", "baghdad")
+        change_rep("b", "baghdad", 15)
+        handle_action("BuildInn", other)
+        self.assertEqual(get_inn("b")["road_id"], "baghdad-mosul")
+
+    def test_close_refunds_half_and_allows_another_road(self):
+        self.act("BuildInn")
+        self.act("CloseInn")
+        self.assertEqual(self.player["gold"], 600)
+        self.assertIsNone(get_inn("a"))
+        self.assertIn("Jan closed their caravanserai", recent_events("mosul", 1)[0]["summary"])
+        self.player = at_inn_site(self.player, "aleppo", "mosul")
+        self.act("BuildInn")
+        self.assertEqual(get_inn("a")["road_id"], "aleppo-mosul")
+
+    def test_close_is_refused_with_goods_inside(self):
+        self.act("BuildInn")
+        self.player["trade_inventory"]["Silk"] = 1
+        self.act("InnStore", "Silk")
+        self.assertIn("Empty the storage", self.act("CloseInn"))
+        self.assertEqual(self.player["gold"], 200)
+        self.assertIsNotNone(get_inn("a"))
+
+    def test_resetting_the_save_removes_the_inn(self):
+        self.act("BuildInn")
+        delete_save("a")
+        self.assertIsNone(get_inn("a"))
+
+
+class InnOwnerTests(InnTest):
+    def setUp(self):
+        super().setUp()
+        self.act("BuildInn")
+        self.player["gold"] = 0
+
+    def test_income_follows_danger_and_is_paid_once(self):
+        self.now += 2 * DAY
+        self.assertIn("earned 4 dinars", self.arrive())  # 2 days * 10 * (6 - 2)
+        self.assertEqual(self.player["gold"], 80)
+        self.arrive()
+        self.assertEqual(self.player["gold"], 80)
+
+        change_danger_offset("baghdad-mosul", 2)
+        self.now += DAY - 1  # danger 4 until a whole day has passed
+        self.arrive()
+        self.assertEqual(self.player["gold"], 80)
+        self.now += 1  # danger 3 by now
+        self.arrive()
+        self.assertEqual(self.player["gold"], 110)
+
+    def test_part_of_a_day_carries_over(self):
+        self.now += DAY * 3 // 2
+        self.arrive()
+        self.assertEqual(self.player["gold"], 40)
+        self.now += DAY // 2
+        self.arrive()
+        self.assertEqual(self.player["gold"], 80)
+
+    def test_income_stops_at_seven_days(self):
+        self.now += 100 * DAY
+        self.arrive()
+        self.assertEqual(self.player["gold"], 280)
+        self.now += DAY - 1
+        self.arrive()
+        self.assertEqual(self.player["gold"], 280)
+
+    def test_closing_pays_what_is_owed(self):
+        self.now += DAY
+        self.act("CloseInn")
+        self.assertEqual(self.player["gold"], 440)
+
+    def test_no_income_at_someone_elses_inn(self):
+        self.now += 3 * DAY
+        self.player = at_inn_site(create_new_player("b", "Sara"))
+        self.assertNotIn("earned", self.arrive())
+        self.assertEqual(self.player["gold"], 1000)
+
+    def test_rest_once_per_journey(self):
+        self.player["current_health"] = 10
+        self.act("InnRest")
+        self.assertEqual(self.player["current_health"], 60)
+        self.assertIn("already rested", self.act("InnRest"))
+        self.arrive()  # got lost and came back
+        self.assertIn("already rested", self.act("InnRest"))
+        self.assertEqual(self.player["current_health"], 60)
+
+        self.player["travel"] = new_player()["travel"]
+        _, self.player = handle_action("Travel", self.player, destination="mosul")
+        self.player["travel"]["progress"] = 2
+        self.act("InnRest")
+        self.assertEqual(self.player["current_health"], 100)
+
+    def test_rest_at_full_health_is_not_used_up(self):
+        self.act("InnRest")
+        self.assertFalse(self.player["travel"]["inn_rested"])
+
+    def test_storage_limits(self):
+        self.player["caravan"] = {"camels": 3, "cargo": {"Silk": 30}}
+        self.player["trade_inventory"]["Dates"] = 5
+        self.assertIn("only have 30 Silk", self.act("InnStore", "Silk", 31))
+        self.act("InnStore", "Silk", 28)
+        self.assertIn("room for 2", self.act("InnStore", "Dates", 3))
+        self.act("InnStore", "Dates", 2)
+        self.assertEqual(get_inn("a")["storage"], {"Silk": 28, "Dates": 2})
+        self.assertEqual(self.player["caravan"]["cargo"], {"Silk": 2})
+        self.assertEqual(self.player["trade_inventory"]["Dates"], 3)
+
+    def test_taking_respects_pack_and_camels(self):
+        self.player["caravan"] = {"camels": 2, "cargo": {"Silk": 20}}
+        self.act("InnStore", "Silk", 20)
+        self.player["caravan"]["camels"] = 1
+        self.assertIn("only holds 20", self.act("InnTake", "Silk", 21))
+        self.player["trade_inventory"]["Dates"] = 4
+        self.assertIn("room for 16", self.act("InnTake", "Silk", 17))
+        self.act("InnTake", "Silk", 16)
+        self.assertEqual(self.player["trade_inventory"]["Silk"], 6)
+        self.assertEqual(self.player["caravan"]["cargo"], {"Silk": 10})
+        self.assertEqual(get_inn("a")["storage"], {"Silk": 4})
+
+    def test_unknown_goods_are_refused(self):
+        for name in (None, "", "Gold"):
+            self.act("InnStore", name)
+            self.act("InnTake", name)
+        self.assertEqual(get_inn("a")["storage"], {})
+
+    def test_stored_goods_survive_a_robbery(self):
+        self.player["caravan"] = {"camels": 2, "cargo": {"Silk": 20}}
+        self.act("InnStore", "Silk", 10)
+        self.player["travel"]["encounter"] = {"enemy": "Ghul", "toll": None}
+        with patch("src.encounters.fight", return_value=FightResult(False)):
+            self.act("RoadFight")
+        self.assertEqual(self.player["caravan"]["cargo"], {"Silk": 5})
+        self.assertEqual(get_inn("a")["storage"], {"Silk": 10})
+
+    def test_inn_actions_only_work_at_the_inn(self):
+        self.player["trade_inventory"]["Silk"] = 5
+        self.act("InnStore", "Silk", 2)
+        self.player["current_health"] = 10
+        elsewhere = [
+            lambda: self.player["travel"].update(progress=1),
+            lambda: at_inn_site(self.player, "aleppo", "mosul"),
+            lambda: self.player.update(travel=new_player()["travel"]),
+        ]
+        for move in elsewhere:
+            move()
+            gold = self.player["gold"]
+            for action in ("InnRest", "InnStore", "InnTake", "CloseInn"):
+                self.assertIn("do not own", self.act(action, "Silk"))
+            self.assertEqual(self.player["gold"], gold)
+            self.assertEqual(self.player["current_health"], 10)
+            self.assertEqual(get_inn("a")["storage"], {"Silk": 2})
 
 
 class LevelTests(GameTest):

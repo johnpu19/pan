@@ -11,6 +11,13 @@ from .caravan import (
     sell_camel,
     unload_cargo,
 )
+from .caravanserai import (
+    build_inn,
+    close_inn,
+    rest_at_inn,
+    store_goods,
+    take_goods,
+)
 from .combat import fight, fight_scene
 from .data import SPECIALTIES
 from .encounters import resolve_encounter
@@ -284,6 +291,17 @@ def _perform(action, player, item_name, quantity, destination):
         return load_cargo(player, item_name, quantity)
     if action == "UnloadCargo":
         return unload_cargo(player, item_name, quantity)
+
+    if action == "BuildInn":
+        return build_inn(player)
+    if action == "CloseInn":
+        return close_inn(player)
+    if action == "InnRest":
+        return rest_at_inn(player)
+    if action == "InnStore":
+        return store_goods(player, item_name, quantity)
+    if action == "InnTake":
+        return take_goods(player, item_name, quantity)
 
     return "Unknown action."
 

@@ -25,7 +25,7 @@ from .caravanserai import (
 )
 from .combat import fight, fight_scene
 from .data import SPECIALTIES
-from .encounters import resolve_encounter
+from .encounters import hunt, resolve_encounter
 from .enemies import CITY_ENEMIES, with_article
 from .inventory_service import (
     drop_item,
@@ -329,6 +329,8 @@ def _perform(action, player, item_name, quantity, destination):
     if action == "Continue Travel":
         return continue_travel(player)
 
+    if action == "Hunt":
+        return hunt(player)
     if action == "Fight":
         return city_fight(player, item_name)
     if action == "Rest":

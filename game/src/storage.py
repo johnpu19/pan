@@ -46,6 +46,15 @@ SCHEMA = (
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (city_id, good)
     )""",
+    # Shared by all players, see bandits.py. beaten_at is NULL while at large.
+    """CREATE TABLE IF NOT EXISTS bandits (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT NOT NULL,
+        road_id     TEXT NOT NULL,
+        trait       TEXT NOT NULL,
+        appeared_at INTEGER NOT NULL,
+        beaten_at   INTEGER
+    )""",
     # One inn per player, see caravanserai.py. Income is paid up to income_at.
     """CREATE TABLE IF NOT EXISTS caravanserais (
         player_id     TEXT PRIMARY KEY,

@@ -25,7 +25,8 @@ DEFAULT_TRAVEL = {
     "escort": False,
     "inn_rested": False,  # one free rest per journey, see caravanserai.py
     "inn_hosted": False,
-    "encounter": None,  # {"enemy": name, "toll": dirhams or None}
+    "hunted": False,  # one hunt per journey, see encounters.py
+    "encounter": None,  # {"enemy", "toll"} and for named bandits "bandit", "name", "trait"
 }
 
 DEFAULT_PLAYER = {

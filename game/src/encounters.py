@@ -2,16 +2,25 @@
 
 import random
 
+from .bandits import (
+    GREEDY_TOLL,
+    WATCHFUL_FLEE,
+    bandit_enemy,
+    bandit_on,
+    beat_bandit,
+    is_at_large,
+)
 from .caravan import caravan_cargo_total, lose_cargo
 from .combat import fight, fight_scene
 from .data import ALL_GOODS
-from .enemies import with_article
+from .enemies import a_foe, foe_first, the_foe
 from .money import format_money
 from .roads import road_fight_result
 from .utils import compute_total_stats
-from .world import earn_rep, event_place, record_event
+from .world import earn_rep, event_place, record_event, road_id
 
 ESCORT_ENEMY_HEALTH = 0.5
+BANDIT_SHARE = 1 / 3  # of the encounters on a named bandit's road
 
 
 def encounter_chance(player, travel):
@@ -23,17 +32,16 @@ def roll_encounter(player, travel):
     if random.randint(1, 100) > encounter_chance(player, travel):
         return None
 
+    bandit = bandit_on(road_id(travel["from"], travel["to"]))
+    if bandit and random.random() < BANDIT_SHARE:
+        return _meet_bandit(player, bandit)
+
     enemies = ["Desert Bandit", "Ayyar"]
     if travel["danger"] >= 3:
         enemies.append("Ghul")
     enemy = random.choice(enemies)
 
-    toll = None
-    if enemy != "Ghul":
-        cargo = player["caravan"]["cargo"]
-        cargo_value = sum(ALL_GOODS.get(good, 0) * qty for good, qty in cargo.items())
-        toll = 10 + cargo_value // 5
-
+    toll = None if enemy == "Ghul" else _toll(player)
     travel["encounter"] = {"enemy": enemy, "toll": toll}
 
     if enemy == "Ghul":
@@ -43,8 +51,45 @@ def roll_encounter(player, travel):
     return f"A desert bandit blocks the road and demands {format_money(toll)}."
 
 
+def _toll(player):
+    cargo = player["caravan"]["cargo"]
+    cargo_value = sum(ALL_GOODS.get(good, 0) * qty for good, qty in cargo.items())
+    return 10 + cargo_value // 5
+
+
+def _meet_bandit(player, bandit):
+    toll = _toll(player) * (GREEDY_TOLL if bandit["trait"] == "Greedy" else 1)
+    player["travel"]["encounter"] = {
+        "enemy": "Desert Bandit",
+        "toll": toll,
+        "bandit": bandit["id"],
+        "name": bandit["name"],
+        "trait": bandit["trait"],
+    }
+    return f"{bandit['name']} blocks the road and demands {format_money(toll)}."
+
+
+def hunt(player):
+    """Go looking for the bandit of this road instead of waiting for him."""
+    travel = player["travel"]
+    if not travel["active"]:
+        return "You can only hunt a bandit on his road."
+    if travel["hunted"]:
+        return "You have already hunted on this journey."
+    bandit = bandit_on(road_id(travel["from"], travel["to"]))
+    if bandit is None:
+        return "No named bandit lives on this road."
+
+    travel["hunted"] = True
+    return f"You follow the tracks of {bandit['name']}.\n{_meet_bandit(player, bandit)}"
+
+
 def flee_chance(player):
-    return min(85, 40 + compute_total_stats(player)["agility"] * 3)
+    chance = min(85, 40 + compute_total_stats(player)["agility"] * 3)
+    encounter = player["travel"]["encounter"] or {}
+    if encounter.get("trait") == "Watchful":
+        chance = max(5, chance - WATCHFUL_FLEE)
+    return chance
 
 
 def _record(player, kind, text, enemy, **data):
@@ -65,45 +110,58 @@ def resolve_encounter(player, action):
     if not encounter:
         return "Nobody is blocking your way."
 
-    enemy = encounter["enemy"]
+    bandit_id = encounter.get("bandit")
+    enemy = encounter.get("name") or encounter["enemy"]
+
+    if bandit_id and not is_at_large(bandit_id):
+        travel["encounter"] = None
+        return f"Someone else has beaten {enemy} in the meantime. The road is clear."
 
     if action == "RoadPay":
         toll = encounter["toll"]
         if toll is None:
-            return f"The {enemy} has no use for money."
+            return f"{foe_first(enemy)} has no use for money."
         if player["gold"] < toll:
             return f"You cannot pay {format_money(toll)}. Fight or flee!"
         player["gold"] -= toll
         travel["encounter"] = None
-        _record(player, "encounter", f"paid off {with_article(enemy)}", enemy,
+        _record(player, "encounter", f"paid off {a_foe(enemy)}", enemy,
                 outcome="paid", toll=toll)
-        return f"You pay {format_money(toll)} and the {enemy} lets you pass."
+        return f"You pay {format_money(toll)} and {the_foe(enemy)} lets you pass."
 
+    chance = flee_chance(player)  # his trait counts, so before he is cleared
     travel["encounter"] = None
 
     if action == "RoadFlee":
-        if random.randint(1, 100) <= flee_chance(player):
-            _record(player, "encounter", f"escaped {with_article(enemy)}", enemy,
+        if random.randint(1, 100) <= chance:
+            _record(player, "encounter", f"escaped {a_foe(enemy)}", enemy,
                     outcome="escaped")
-            return f"You escape the {enemy}!"
+            return f"You escape {the_foe(enemy)}!"
 
         damage = max(1, player["current_health"] // 5)
         player["current_health"] = max(1, player["current_health"] - damage)
-        message = f"You get away from the {enemy}, but lose {damage} health."
+        message = f"You get away from {the_foe(enemy)}, but lose {damage} health."
         lost = lose_cargo(player, 0.25)
         _record(player, "encounter",
-                f"barely got away from {with_article(enemy)}", enemy,
+                f"barely got away from {a_foe(enemy)}", enemy,
                 outcome="hurt", cargo_lost=lost)
         return message + (f"\nCargo lost on the way: {lost}." if lost else "")
 
-    opening = f"You stand and fight the {enemy} on the {travel['route_name']}."
+    opening = f"You stand and fight {the_foe(enemy)} on the {travel['route_name']}."
     if travel["escort"]:
         opening = opening[:-1] + ", and your escort strikes first."
-    result = fight(player, enemy, ESCORT_ENEMY_HEALTH if travel["escort"] else 1)
+    result = fight(
+        player,
+        encounter["enemy"],
+        ESCORT_ENEMY_HEALTH if travel["escort"] else 1,
+        bandit_enemy(enemy, encounter["trait"]) if bandit_id else None,
+    )
 
     if result.won:
-        _record(player, "fight", f"drove off {with_article(enemy)}", enemy, won=True)
-        notes = road_fight_result(player, with_article(enemy), won=True)
+        _record(player, "fight", f"drove off {a_foe(enemy)}", enemy, won=True)
+        if bandit_id:
+            beat_bandit(player, bandit_id, enemy)
+        notes = road_fight_result(player, a_foe(enemy), won=True, tell=not bandit_id)
         for city_id in (travel["from"], travel["to"]):
             notes += earn_rep(player, city_id, 1)
         return fight_scene(player, result, opening, notes=notes)
@@ -111,10 +169,10 @@ def resolve_encounter(player, action):
     gold_lost = player["gold"] // 5
     player["gold"] -= gold_lost
     lost = lose_cargo(player, 0.5)
-    _record(player, "fight", f"was robbed by {with_article(enemy)}", enemy,
+    _record(player, "fight", f"was robbed by {a_foe(enemy)}", enemy,
             won=False, gold_lost=gold_lost, cargo_lost=lost)
     losses = [f"You lose {format_money(gold_lost)}."]
     if lost:
         losses.append(f"Cargo lost from your camels: {lost}.")
-    losses += road_fight_result(player, with_article(enemy), won=False)
+    losses += road_fight_result(player, a_foe(enemy), won=False)
     return fight_scene(player, result, opening, losses=losses)

@@ -1,7 +1,7 @@
 import random
 from dataclasses import dataclass, field
 
-from .enemies import ENEMY_GENERATORS, LOOT_TABLES, with_article
+from .enemies import ENEMY_GENERATORS, LOOT_TABLES, foe_first, the_foe, with_article
 from .items import create_item_instance, get_template
 from .levels import add_xp
 from .money import format_money
@@ -42,7 +42,7 @@ def _collect_rewards(player, enemy, luck, result):
         result.log += xp_lines
 
     if random.randint(1, 100) <= 25 + luck * 2:
-        item = create_item_instance(random.choice(LOOT_TABLES[enemy.name]))
+        item = create_item_instance(random.choice(LOOT_TABLES[enemy.kind]))
         player["owned_items"][item["instance_id"]] = item
         player["inventory_ids"].append(item["instance_id"])
         name = get_template(item["template_id"])["name"]
@@ -52,14 +52,19 @@ def _collect_rewards(player, enemy, luck, result):
         result.log.append("No item dropped.")
 
 
-def fight(player, enemy_name, enemy_health_factor=1):
-    """Fight to the end. A loser is left at 1 health."""
-    enemy = ENEMY_GENERATORS[enemy_name]()
+def fight(player, enemy_name, enemy_health_factor=1, enemy=None):
+    """Fight to the end. A loser is left at 1 health.
+
+    enemy is only given for someone special, like a named bandit.
+    """
+    enemy = enemy or ENEMY_GENERATORS[enemy_name]()
     enemy.health = round(enemy.health * enemy_health_factor)
 
     stats = compute_total_stats(player)
-    result = FightResult(won=False, enemy=enemy_name)
+    result = FightResult(won=False, enemy=enemy.name)
     log = result.log
+    foe = the_foe(enemy.name)
+    foe_starts = foe_first(enemy.name)
 
     while True:
         result.rounds += 1
@@ -71,19 +76,19 @@ def fight(player, enemy_name, enemy_health_factor=1):
             enemy.armor,
         )
         if hit == "miss":
-            log.append(f"You miss the {enemy.name}!")
+            log.append(f"You miss {foe}!")
         elif hit == "dodge":
-            log.append(f"The {enemy.name} dodges your attack!")
+            log.append(f"{foe_starts} dodges your attack!")
         else:
             enemy.health -= hit
             result.best_hit = max(result.best_hit, hit)
             log.append(
-                f"You hit the {enemy.name} for {hit} damage! "
+                f"You hit {foe} for {hit} damage! "
                 f"(Enemy HP: {max(enemy.health, 0)})"
             )
 
         if enemy.health <= 0:
-            log.append(f"You defeated the {enemy.name}!")
+            log.append(f"You defeated {foe}!")
             result.won = True
             _collect_rewards(player, enemy, stats["luck"], result)
             return result
@@ -96,20 +101,20 @@ def fight(player, enemy_name, enemy_health_factor=1):
             stats["armor"],
         )
         if hit == "miss":
-            log.append(f"The {enemy.name} misses you!")
+            log.append(f"{foe_starts} misses you!")
         elif hit == "dodge":
-            log.append(f"You dodge the {enemy.name}'s attack!")
+            log.append(f"You dodge {foe}'s attack!")
         else:
             player["current_health"] -= hit
             result.worst_blow = max(result.worst_blow, hit)
             log.append(
-                f"The {enemy.name} hits you for {hit} damage! "
+                f"{foe_starts} hits you for {hit} damage! "
                 f"(Your HP: {max(player['current_health'], 0)})"
             )
 
         if player["current_health"] <= 0:
             player["current_health"] = 1
-            log.append(f"You were defeated by the {enemy.name}!")
+            log.append(f"You were defeated by {foe}!")
             return result
 
 
@@ -118,19 +123,19 @@ def fight_scene(player, result, opening, losses=(), notes=()):
 
     Returns a message with the full blow-by-blow log kept underneath.
     """
-    enemy = result.enemy
+    foe = the_foe(result.enemy)
     exchanges = f"After {result.rounds} exchange{'s' if result.rounds != 1 else ''}"
 
     if result.won:
         moment = f"{exchanges}, your best blow struck for {result.best_hit}."
         max_health = compute_total_stats(player)["max_health"]
         outcome = (
-            f"You defeated the {enemy}. "
+            f"You defeated {foe}. "
             f"Health {player['current_health']} / {max_health}."
         )
     else:
-        moment = f"{exchanges}, the {enemy}'s hardest blow took {result.worst_blow} health."
-        outcome = " ".join([f"The {enemy} beat you."] + list(losses))
+        moment = f"{exchanges}, {foe}'s hardest blow took {result.worst_blow} health."
+        outcome = " ".join([f"{foe_first(result.enemy)} beat you."] + list(losses))
 
     lines = [opening, moment, outcome]
     sentences = list(result.notes) + list(notes)

@@ -13,8 +13,10 @@ _test_data = tempfile.TemporaryDirectory()
 os.environ["CARAVANS_DATA"] = _test_data.name
 
 from .actions import handle_action
+from .bandits import NAMES, TRAITS, bandit_enemy, bandit_on, living_bandits
 from .caravan import goods_owned
 from .caravanserai import at_halfway, get_inn
+from .encounters import flee_chance, roll_encounter
 from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
 from .data import CITIES, SPECIALTIES
@@ -1181,6 +1183,150 @@ class RoomTests(InnTest):
         self.assertEqual(self.player["gold"], gold)
         self.assertEqual(self.player["trade_inventory"]["Silk"], 5)
         self.assertEqual(len(self.rooms()), 3)
+
+
+def put_bandit(road="baghdad-mosul", trait="Tough", name="Zahir the Grey"):
+    """Make him the only bandit at large. The other places stay empty."""
+    execute("DELETE FROM bandits")
+    for filler in ("Filler One", "Filler Two"):
+        execute("INSERT INTO bandits (name, road_id, trait, appeared_at, beaten_at) "
+                "VALUES (?, 'x', 'Tough', 0, 9999999999)", (filler,))
+    execute("INSERT INTO bandits (name, road_id, trait, appeared_at) VALUES (?, ?, ?, 0)",
+            (name, road, trait))
+    return bandit_on(road)
+
+
+class BanditTest(GameTest):
+    def setUp(self):
+        super().setUp()
+        self.now = 1_000_000
+        clock = patch("time.time", side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def on_tigris(self, player=None, progress=1):
+        player = on_the_road(player or new_player())
+        player["travel"].update(progress=progress, encounter=None, hunted=False)
+        return player
+
+    def meet(self, player, won=None, action="RoadFight"):
+        """Hunt the bandit of the Tigris road, then act. won decides the fight."""
+        _, player = handle_action("Hunt", player)
+        self.assertIsNotNone(player["travel"]["encounter"])
+        if won is None:
+            return handle_action(action, player)
+        result = FightResult(won, enemy=player["travel"]["encounter"]["name"])
+        with patch("src.encounters.fight", return_value=result):
+            return handle_action(action, player)
+
+
+class BanditTests(BanditTest):
+    def test_three_on_different_roads_and_the_same_for_everyone(self):
+        bandits = living_bandits()
+        self.assertEqual(len(bandits), 3)
+        self.assertEqual(len({b["road_id"] for b in bandits}), 3)
+        self.assertEqual(len({b["name"] for b in bandits}), 3)
+        self.now += 100 * DAY  # they stay until someone beats them
+        self.assertEqual(living_bandits(), bandits)
+
+    def test_a_new_one_comes_a_day_after_one_is_beaten(self):
+        first = living_bandits()
+        execute("UPDATE bandits SET beaten_at = ? WHERE id = ?", (self.now, first[0]["id"]))
+        self.now += DAY - 1
+        self.assertEqual(living_bandits(), first[1:])
+        self.now += 1
+        after = living_bandits()
+        self.assertEqual(after[:2], first[1:])
+        self.assertEqual(len(after), 3)
+        self.assertEqual(len({b["road_id"] for b in after}), 3)
+
+    def test_traits_change_only_his_own_fight(self):
+        plain = ENEMY_GENERATORS["Desert Bandit"]()
+        self.assertEqual(bandit_enemy("Z", "Tough").health, 49)
+        self.assertEqual(bandit_enemy("Z", "Fierce").damage_max, plain.damage_max + 2)
+        self.assertEqual(bandit_enemy("Z", "Quick").dodge_chance, 25)
+        player = self.on_tigris()
+        usual, stats = flee_chance(player), compute_total_stats(player)
+        tolls = {}
+        for trait in TRAITS:
+            put_bandit(trait=trait)
+            _, met = handle_action("Hunt", self.on_tigris())
+            tolls[trait] = met["travel"]["encounter"]["toll"]
+            self.assertEqual(flee_chance(met), usual - 25 * (trait == "Watchful"))
+            self.assertEqual(compute_total_stats(met), stats)
+        self.assertEqual(tolls, {t: 20 if t == "Greedy" else 10 for t in TRAITS})
+
+    def test_a_new_character_has_a_fair_chance(self):
+        random.seed(5)
+        for trait in TRAITS:
+            wins = sum(
+                fight(new_player(), "Desert Bandit", enemy=bandit_enemy("Z", trait)).won
+                for _ in range(300))
+            self.assertGreater(wins, 150, trait)
+
+    def test_hunt_rules(self):
+        self.assertIn("only hunt", handle_action("Hunt", new_player())[0])
+        put_bandit(road="aleppo-mosul")
+        self.assertIn("No named bandit", handle_action("Hunt", self.on_tigris())[0])
+        put_bandit()
+        _, player = self.meet(self.on_tigris(), action="RoadPay")
+        self.assertEqual(player["gold"], 90)
+        self.assertIn("already hunted", handle_action("Hunt", player)[0])
+        player["travel"] = new_player()["travel"]
+        _, player = handle_action("Travel", player, destination="mosul")
+        self.assertIn("Zahir the Grey blocks", handle_action("Hunt", player)[0])
+
+    def test_he_shows_up_by_himself_on_his_road_only(self):
+        put_bandit()
+        for road, expected in ((("baghdad", "mosul"), True), (("baghdad", "damascus"), False)):
+            random.seed(2)
+            names = set()
+            for _ in range(60):
+                player = self.on_tigris()
+                player["travel"].update({"from": road[0], "to": road[1], "danger": 25})
+                roll_encounter(player, player["travel"])
+                names.add(player["travel"]["encounter"].get("name"))
+            self.assertIn(None, names)
+            self.assertEqual("Zahir the Grey" in names, expected)
+
+    def test_beating_him_is_news_in_both_cities_once(self):
+        put_bandit()
+        message, _ = self.meet(self.on_tigris(), won=True)
+        self.assertIn("You defeated Zahir the Grey.", message["text"])
+        for city in ("baghdad", "mosul"):
+            self.assertEqual([e["summary"] for e in recent_events(city)],
+                             ["Jan beat Zahir the Grey on the Tigris road."])
+        self.assertIsNone(bandit_on("baghdad-mosul"))
+        self.assertEqual(effective_danger("baghdad", "mosul"), (1, -1))
+
+    def test_a_lost_fight_leaves_him_at_large(self):
+        put_bandit()
+        message, _ = self.meet(self.on_tigris(), won=False)
+        self.assertIn("Zahir the Grey beat you.", message["text"])
+        self.assertIsNotNone(bandit_on("baghdad-mosul"))
+
+    def test_someone_else_beat_him_while_he_blocked_your_way(self):
+        put_bandit()
+        _, player = handle_action("Hunt", self.on_tigris())
+        self.meet(self.on_tigris(create_new_player("b", "Sara")), won=True)
+        message, player = handle_action("RoadFight", player)
+        self.assertIn("Someone else has beaten Zahir", message)
+        self.assertIsNone(player["travel"]["encounter"])
+
+    def test_a_watchful_bandit_is_harder_to_flee_from(self):
+        for trait, outcome in (("Tough", "You escape"), ("Watchful", "You get away from")):
+            put_bandit(trait=trait)
+            with patch("src.encounters.random.randint", return_value=50):
+                message, _ = self.meet(self.on_tigris(), action="RoadFlee")
+            self.assertIn(outcome, message)
+
+    def test_a_real_fight_uses_his_name_and_bandit_loot(self):
+        random.seed(1)
+        put_bandit()
+        for _ in range(30):
+            result = fight(new_player(), "Desert Bandit", enemy=bandit_enemy("Zahir the Grey", "Quick"))
+            self.assertNotIn("the Zahir", " ".join(result.log))
+        self.assertEqual(len(set(NAMES)), len(NAMES))
 
 
 class LevelTests(GameTest):

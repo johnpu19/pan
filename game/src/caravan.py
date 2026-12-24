@@ -1,5 +1,6 @@
 from math import ceil
 
+from .data import ALL_GOODS
 from .levels import max_camels
 from .money import format_money
 from .storage import execute
@@ -85,6 +86,21 @@ def remove_goods(player, item_name, quantity):
         _change_cargo(player, item_name, -from_camels)
     if quantity > from_camels:
         player["trade_inventory"][item_name] -= quantity - from_camels
+
+
+def paid_per_unit(player, item_name):
+    """What the player's goods cost them on average.
+
+    Goods from saves older than this count at their typical price.
+    """
+    return player["paid"].get(item_name, ALL_GOODS[item_name])
+
+
+def remember_cost(player, item_name, quantity, total):
+    """Mix the cost of new goods into the average. Call before adding them."""
+    owned = goods_owned(player, item_name)
+    before = owned * paid_per_unit(player, item_name)
+    player["paid"][item_name] = (before + total) / (owned + quantity)
 
 
 def describe_goods(goods):

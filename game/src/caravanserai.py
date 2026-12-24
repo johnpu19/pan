@@ -12,6 +12,8 @@ from .caravan import (
     caravan_free_space,
     goods_owned,
     pack_free_space,
+    paid_per_unit,
+    remember_cost,
     remove_goods,
 )
 from .data import ALL_GOODS
@@ -463,7 +465,9 @@ def make_robes(player, quantity):
     if owned < silk:
         return f"{quantity} Robes take {silk} Silk. You have {owned} with you."
 
+    silk_cost = silk * paid_per_unit(player, "Silk")
     remove_goods(player, "Silk", silk)
+    remember_cost(player, "Robes", quantity, silk_cost)
     add_goods(player, "Robes", quantity)
     return f"Your workshop turns {silk} Silk into {quantity} Robes."
 

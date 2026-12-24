@@ -390,6 +390,57 @@ class EconomyTests(GameTest):
         self.assertEqual(format_money(100), "5 dinars")
 
 
+class TradeXpTests(GameTest):
+    def setUp(self):
+        super().setUp()
+        self.player = new_player()
+        self.player["gold"] = 5000
+        self.player["caravan"]["camels"] = 2
+
+    def act(self, action, item_name, quantity=1):
+        message, self.player = handle_action(action, self.player, item_name, quantity)
+        return message
+
+    def test_buying_earns_nothing(self):
+        self.act("Buy", "Dates", 10)
+        self.assertEqual(self.player["trade_xp"], 0)
+
+    def test_buying_and_reselling_in_circles_earns_nothing(self):
+        for good in ("Dates", "Incense"):  # Baghdad wants incense
+            for _ in range(20):
+                self.act("Buy", good, 10)
+                self.assertNotIn("Profit", self.act("Sell", good, 10))
+        self.assertEqual((self.player["trade_xp"], self.player["xp"]), (0, 0))
+
+    def test_a_real_profit_earns_xp(self):
+        before = self.player["gold"]
+        self.act("Buy", "Dates", 10)
+        self.player["city"] = "mosul"
+        message = self.act("Sell", "Dates", 10)
+        profit = self.player["gold"] - before
+        self.assertGreater(profit, 0)
+        self.assertIn(f"Profit: {format_money(profit)}.", message)
+        self.assertIn("XP +10.", message)
+        self.assertEqual(self.player["trade_xp"], 30)
+
+    def test_cost_is_the_average_of_all_units_held(self):
+        self.player["paid"] = {"Silk": 10}
+        self.player["trade_inventory"]["Silk"] = 5
+        gold = self.player["gold"]
+        self.act("Buy", "Silk", 5)
+        spent = gold - self.player["gold"]
+        self.assertAlmostEqual(self.player["paid"]["Silk"], (50 + spent) / 10)
+        cost = self.player["paid"]["Silk"]
+        self.act("Sell", "Silk", 4)
+        self.assertEqual(self.player["paid"]["Silk"], cost)
+
+    def test_goods_from_old_saves_count_at_their_typical_price(self):
+        self.player["trade_inventory"]["Dates"] = 5
+        self.player["city"] = "mosul"  # sells dates for less than 8 dirhams
+        self.assertNotIn("Profit", self.act("Sell", "Dates", 5))
+        self.assertEqual(self.player["trade_xp"], 0)
+
+
 class RoadTests(GameTest):
     def setUp(self):
         super().setUp()
@@ -1140,7 +1191,9 @@ class RoomTests(InnTest):
         self.assertIn("need your own Workshop", self.act("MakeRobes"))
         self.act("BuildRoom", "Workshop")
         self.assertIn("take 8 Silk", self.act("MakeRobes", quantity=4))
+        self.player["paid"]["Silk"] = 20
         self.act("MakeRobes", quantity=3)
+        self.assertEqual(self.player["paid"]["Robes"], 40)
         self.assertEqual(self.player["trade_inventory"]["Silk"], 1)
         self.assertEqual(self.player["trade_inventory"]["Robes"], 3)
 

@@ -7,6 +7,8 @@ from .caravan import (
     goods_owned,
     load_cargo,
     pack_free_space,
+    paid_per_unit,
+    remember_cost,
     remove_goods,
     sell_camel,
     unload_cargo,
@@ -48,6 +50,7 @@ from .world import earn_rep, record_event
 
 TRAINABLE_SKILLS = ["strength", "agility", "vitality", "intellect"]
 TRAINING_COST_STEP = 30
+TRADE_XP_PER_UNIT = 3  # for goods sold at a profit
 UNITS_PER_REP = 10
 MAX_TRADE_REP_PER_VISIT = 3  # so nobody gets famous without traveling
 MIN_HEALTH_TO_FIGHT = 0.2
@@ -157,7 +160,7 @@ def buy_goods(player, item_name, quantity):
         return f"You need {format_money(total_price)} to buy that."
 
     player["gold"] -= total_price
-    player["trade_xp"] += quantity
+    remember_cost(player, item_name, quantity, total_price)
     add_goods(player, item_name, quantity)
     record_trade(player, "buy", item_name, quantity, total_price)
 
@@ -206,7 +209,6 @@ def sell_goods(player, item_name, quantity):
 
     remove_goods(player, item_name, quantity)
     player["gold"] += total_price
-    player["trade_xp"] += quantity * 2
     record_trade(player, "sell", item_name, quantity, total_price)
 
     lines = [
@@ -214,8 +216,15 @@ def sell_goods(player, item_name, quantity):
         f"({each(total_price, quantity)})."
     ]
     lines[0] += push_price(player, item_name, -quantity)
-    if item_name in SPECIALTIES[player["city"]]["wants"]:
-        lines += add_xp(player, quantity)
+
+    # Only a real profit teaches anything, so buying and reselling in circles
+    # earns no experience of either kind.
+    profit = total_price - round(paid_per_unit(player, item_name) * quantity)
+    if profit > 0:
+        lines.append(f"Profit: {format_money(profit)}.")
+        player["trade_xp"] += quantity * TRADE_XP_PER_UNIT
+        if item_name in SPECIALTIES[player["city"]]["wants"]:
+            lines += add_xp(player, quantity)
 
     return "\n".join(lines + earn_trade_rep(player, quantity))
 

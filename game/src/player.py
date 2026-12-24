@@ -1,14 +1,16 @@
 """The one place for player defaults and for upgrading old saves."""
 
+import time
 from copy import deepcopy
 
 from .data import GOODS
 from .map import MAP
 from .stats import DEFAULT_BASE_STATS
-from .storage import load_save, write_save
+from .storage import all_saves, load_save, write_save
 from .utils import compute_total_stats
 from .world import change_rep
 
+MAX_NAME_LENGTH = 30
 MAX_MIGRATED_REP = 39  # the top of Known
 
 
@@ -29,6 +31,7 @@ DEFAULT_TRAVEL = {
 DEFAULT_PLAYER = {
     "id": None,  # the id of the save
     "name": "Traveler",
+    "last_played": 0,  # unix seconds, 0 for saves from before this was kept
     "city": "baghdad",
     "gold": 100,  # in dirhams, see money.py
     "level": 1,
@@ -54,6 +57,41 @@ DEFAULT_PLAYER = {
 
 def create_new_player(player_id, name="Traveler"):
     return normalize_player({"id": player_id, "name": name})
+
+
+def clean_name(name):
+    """The name as it will be stored, or "" if there is nothing usable in it."""
+    printable = "".join(c if c.isprintable() else " " for c in name or "")
+    return " ".join(printable.split())[:MAX_NAME_LENGTH].strip()
+
+
+def list_characters():
+    """Every saved character for the start screen, last played first."""
+    characters = []
+    for save_id, data, latest_event in all_saves():
+        player = normalize_player({**data, "id": save_id})
+        travel = player["travel"]
+        place = MAP[player["city"]]["name"]
+        if travel["active"]:
+            place = f"on the {travel['route_name']} to {MAP[travel['to']]['name']}"
+        characters.append(
+            {
+                "id": save_id,
+                "name": player["name"],
+                "level": player["level"],
+                "place": place,
+                "played_at": player["last_played"] or latest_event or 0,
+            }
+        )
+    characters.sort(key=lambda character: character["played_at"], reverse=True)
+    for character in characters:
+        played_at = character["played_at"]
+        character["last_played"] = (
+            time.strftime("%d %b %Y, %H:%M", time.localtime(played_at))
+            if played_at
+            else "never"
+        )
+    return characters
 
 
 def load_player(save_id):

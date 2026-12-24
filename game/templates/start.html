@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Caravans of Baghdad</title>
+    <style>
+        body { font-family: 'Georgia', serif; background-color: #f9f5e3; color: #3e2f1c; margin: 0; }
+        main { max-width: 640px; margin: 40px auto; padding: 0 20px; }
+        .panel { margin-bottom: 20px; padding: 15px; border: 1px solid #c9b88c; background-color: #fff8dc; }
+        .save { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
+        .save + details { margin-top: 8px; font-size: 13px; }
+        .message { padding: 12px; background-color: #efe3b8; border: 1px solid #b89f5d; margin-bottom: 20px; }
+        button { cursor: pointer; padding: 6px 14px; }
+        small { color: #7a6a4a; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Caravans of Baghdad</h1>
+    {% if error %}<div class="message" role="alert"><strong>{{ error }}</strong></div>{% endif %}
+
+    {% if saves %}<h2>Your characters</h2>{% endif %}
+    {% for save in saves %}
+        <div class="panel">
+            <div class="save">
+                <div>
+                    <strong>{{ save.name }}</strong>{% if save.id == current %} (playing now){% endif %}<br>
+                    Level {{ save.level }}, {{ save.place }}<br>
+                    <small>Last played: {{ save.last_played }}</small>
+                </div>
+                <form method="post" action="{{ url_for('continue_game') }}">
+                    <input type="hidden" name="save_id" value="{{ save.id }}">
+                    <button type="submit">Continue</button>
+                </form>
+            </div>
+            <details>
+                <summary>Rename</summary>
+                <form method="post" action="{{ url_for('rename_character') }}">
+                    <input type="hidden" name="save_id" value="{{ save.id }}">
+                    <input type="text" name="name" value="{{ save.name }}" maxlength="{{ MAX_NAME_LENGTH }}" required aria-label="New name">
+                    <button type="submit">Rename</button>
+                </form>
+            </details>
+        </div>
+    {% endfor %}
+
+    <h2>New character</h2>
+    <form class="panel" method="post" action="{{ url_for('new_character') }}">
+        <label>Name <input type="text" name="name" maxlength="{{ MAX_NAME_LENGTH }}" required></label>
+        <button type="submit">New character</button>
+    </form>
+
+    <small>For play on this computer only: anyone who can open this page can play every character.</small>
+</main>
+</body>
+</html>

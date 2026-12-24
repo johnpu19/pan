@@ -7,7 +7,7 @@ later a new one takes his place, worked out when bandits are read.
 import random
 import time
 
-from .enemies import generate_bandit
+from .enemies import Enemy
 from .map import MAP
 from .storage import execute
 from .world import record_event, road_id
@@ -22,6 +22,11 @@ NAMES = (
     "Shahin the Hawk", "Kamil Nine-Fingers", "Luqman the Owl", "Wasim Black-Sash",
     "Hamdan the Jackal", "Sabir Dust-Cloak",
 )
+
+# Stronger than a desert bandit: without gear a new character wins about half
+# the fights against a Tough one, and most against the others.
+HEALTH = 60
+DAMAGE = (6, 10)
 
 TOUGH_HEALTH = 1.4
 FIERCE_DAMAGE = 2
@@ -86,9 +91,18 @@ def is_at_large(bandit_id):
 
 
 def bandit_enemy(name, trait):
-    """A desert bandit with a name. The trait only changes his own fight."""
-    enemy = generate_bandit()
-    enemy.name = name
+    """The trait only changes his own fight. His loot is a desert bandit's."""
+    enemy = Enemy(
+        name=name,
+        max_health=HEALTH,
+        damage_min=DAMAGE[0],
+        damage_max=DAMAGE[1],
+        dodge_chance=8,
+        gold_min=20,
+        gold_max=50,
+        xp=20,
+    )
+    enemy.kind = "Desert Bandit"
     if trait == "Tough":
         enemy.health = enemy.max_health = round(enemy.max_health * TOUGH_HEALTH)
     elif trait == "Fierce":

@@ -1248,8 +1248,8 @@ class BanditTests(BanditTest):
         self.assertEqual(len({b["road_id"] for b in after}), 3)
 
     def test_traits_change_only_his_own_fight(self):
-        plain = ENEMY_GENERATORS["Desert Bandit"]()
-        self.assertEqual(bandit_enemy("Z", "Tough").health, 49)
+        plain = bandit_enemy("Z", "Greedy")
+        self.assertEqual((plain.health, bandit_enemy("Z", "Tough").health), (60, 84))
         self.assertEqual(bandit_enemy("Z", "Fierce").damage_max, plain.damage_max + 2)
         self.assertEqual(bandit_enemy("Z", "Quick").dodge_chance, 25)
         player = self.on_tigris()
@@ -1269,7 +1269,9 @@ class BanditTests(BanditTest):
             wins = sum(
                 fight(new_player(), "Desert Bandit", enemy=bandit_enemy("Z", trait)).won
                 for _ in range(300))
-            self.assertGreater(wins, 150, trait)
+            self.assertGreater(wins, 120, trait)
+            if trait == "Tough":  # and he is worth being afraid of
+                self.assertLess(wins, 220)
 
     def test_hunt_rules(self):
         self.assertIn("only hunt", handle_action("Hunt", new_player())[0])

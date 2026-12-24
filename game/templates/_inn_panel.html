@@ -29,16 +29,63 @@
     <p>{% if inn_panel.guard_days %}Guarded for {{ inn_panel.guard_days }} more day{{ "s" if inn_panel.guard_days != 1 }}.
         {% else %}No guards.{% endif %} Guards make this road safer for everyone who sets out on it.</p>
 
+    {% if "Workshop" in inn_panel.rooms %}
+        <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
+            <input type="hidden" name="return_to" value="world">
+            <input type="number" name="quantity" value="1" min="1" style="width:50px" aria-label="Robes to make">
+            <button type="submit" name="action" value="MakeRobes">Make Robes ({{ inn_panel.silk_per_robe }} Silk each)</button>
+        </form>
+    {% endif %}
+    {% if "Majlis" in inn_panel.rooms %}
+        {% if inn_panel.hosted %}
+            <p>You have hosted guests on this journey.</p>
+        {% else %}
+            <form method="post" action="{{ url_for('action') }}">
+                <input type="hidden" name="return_to" value="world">
+                <button type="submit" name="action" value="HostGuests">Host guests ({{ inn_panel.host_cost | money }}, +1 standing at both ends)</button>
+            </form>
+        {% endif %}
+    {% endif %}
+
     <h4>Storage {{ inn_panel.stored }}/{{ inn_panel.capacity }}</h4>
     {% if inn_panel.carried %}{{ goods_form("InnStore", "Store", inn_panel.carried) }}{% endif %}
     {% if inn_panel.storage %}{{ goods_form("InnTake", "Take", inn_panel.storage) }}
     {% else %}
         <p>Empty. Goods kept here are safe from robbers.</p>
         <form method="post" action="{{ url_for('action') }}"
-            onsubmit="return confirm('Close your caravanserai?')">
+            onsubmit="return confirm('Close your caravanserai? Its rooms are lost.')">
             <input type="hidden" name="return_to" value="world">
             <button type="submit" name="action" value="CloseInn">Close it (get {{ inn_panel.refund | money }} back)</button>
         </form>
+    {% endif %}
+
+    <h4>Rooms {{ inn_panel.rooms | length }}/{{ inn_panel.slots }}</h4>
+    {% for room, text in inn_panel.rooms.items() %}
+        <form method="post" action="{{ url_for('action') }}"
+            onsubmit="return confirm('Clear out the {{ room }}? You get no money back.')">
+            <input type="hidden" name="return_to" value="world">
+            <input type="hidden" name="item_name" value="{{ room }}">
+            <strong>{{ room }}</strong>: {{ text }}.
+            <button type="submit" name="action" value="RemoveRoom">Clear out the {{ room }}</button>
+        </form>
+    {% endfor %}
+    {% if inn_panel.slots == 0 %}
+        <p>You can add your first room at level {{ inn_panel.first_room_level }}.</p>
+    {% elif inn_panel.rooms | length >= inn_panel.slots %}
+        <p>No space left. Clear out a room to swap it, or gain levels for more space.</p>
+    {% else %}
+        {% for choice in inn_panel.room_choices %}
+            {% if choice.needs %}
+                <p><strong>{{ choice.name }}</strong>: {{ choice.text }}. Needs {{ choice.needs }} at one end of this road.</p>
+            {% else %}
+                <form method="post" action="{{ url_for('action') }}">
+                    <input type="hidden" name="return_to" value="world">
+                    <input type="hidden" name="item_name" value="{{ choice.name }}">
+                    <strong>{{ choice.name }}</strong>: {{ choice.text }}.
+                    <button type="submit" name="action" value="BuildRoom">Add the {{ choice.name }} ({{ choice.cost | money }})</button>
+                </form>
+            {% endif %}
+        {% endfor %}
     {% endif %}
 {% else %}
     <h3>Halfway point</h3>

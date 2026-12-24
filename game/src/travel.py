@@ -5,6 +5,7 @@ from .map import MAP
 from .money import format_money
 from .player import DEFAULT_TRAVEL
 from .roads import effective_danger
+from .rooms import SWIFT_DAYS
 from .travel_events import roll_travel_event
 from .world import record_event
 
@@ -19,7 +20,15 @@ def get_available_destinations(player):
         if player["level"] < route.get("min_level", 1):
             continue
         danger, offset = effective_danger(player["city"], city_id)
-        destinations[city_id] = {**route, "danger": danger, "danger_offset": offset}
+        distance = route["distance"]
+        if player["swift_journey"]:
+            distance = max(1, distance - SWIFT_DAYS)
+        destinations[city_id] = {
+            **route,
+            "distance": distance,
+            "danger": danger,
+            "danger_offset": offset,
+        }
     return destinations
 
 
@@ -66,6 +75,7 @@ def start_travel(player, destination_id, escort=False):
         "route_name": route["route_name"],
         "escort": escort,
     }
+    player["swift_journey"] = False
 
     return (
         f"You leave {MAP[player['city']]['name']} "

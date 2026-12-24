@@ -7,6 +7,11 @@ GOODS = {
     "Incense": 14,
 }
 
+# Made by players, see rooms.py. Every souq buys them, none sells them.
+CRAFTED = {"Robes": 55}
+
+ALL_GOODS = {**GOODS, **CRAFTED}
+
 # Every road has something worth carrying in both directions.
 SPECIALTIES = {
     "baghdad": {"makes": ["Dates", "Spices"], "wants": ["Carpets", "Incense"]},

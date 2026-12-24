@@ -4,7 +4,7 @@ import random
 
 from .caravan import caravan_cargo_total, lose_cargo
 from .combat import fight, fight_scene
-from .data import GOODS
+from .data import ALL_GOODS
 from .enemies import with_article
 from .money import format_money
 from .roads import road_fight_result
@@ -31,7 +31,7 @@ def roll_encounter(player, travel):
     toll = None
     if enemy != "Ghul":
         cargo = player["caravan"]["cargo"]
-        cargo_value = sum(GOODS.get(good, 0) * qty for good, qty in cargo.items())
+        cargo_value = sum(ALL_GOODS.get(good, 0) * qty for good, qty in cargo.items())
         toll = 10 + cargo_value // 5
 
     travel["encounter"] = {"enemy": enemy, "toll": toll}

@@ -22,7 +22,7 @@
                 {% for item, prices in market.items() %}
                     <tr>
                         <td>{{ item }}</td>
-                        <td>{{ prices.buy | money }}</td>
+                        <td>{% if prices.buy is none %}–{% else %}{{ prices.buy | money }}{% endif %}</td>
                         <td>{{ prices.sell | money }}</td>
                         <td>{{ trend(prices) }}</td>
                         <td>{{ player.trade_inventory.get(item, 0) + player.caravan.cargo.get(item, 0) }}</td>

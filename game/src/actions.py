@@ -13,8 +13,12 @@ from .caravan import (
 )
 from .caravanserai import (
     build_inn,
+    build_room,
     close_inn,
     hire_guards,
+    host_guests,
+    make_robes,
+    remove_inn_room,
     rest_at_inn,
     store_goods,
     take_goods,
@@ -126,6 +130,9 @@ def buy_goods(player, item_name, quantity):
     space = pack_free_space(player) + caravan_free_space(player)
     if quantity > space:
         return f"You only have room for {space} more unit(s). Camels carry more."
+
+    if prices[item_name]["buy"] is None:
+        return f"No souq sells {item_name}. They are made in a caravanserai."
 
     total_price = trade_total(
         player["city"], item_name, prices[item_name]["buy"], quantity
@@ -325,6 +332,14 @@ def _perform(action, player, item_name, quantity, destination):
         return rest_at_inn(player)
     if action == "HireGuards":
         return hire_guards(player)
+    if action == "BuildRoom":
+        return build_room(player, item_name)
+    if action == "RemoveRoom":
+        return remove_inn_room(player, item_name)
+    if action == "MakeRobes":
+        return make_robes(player, quantity)
+    if action == "HostGuests":
+        return host_guests(player)
     if action == "InnStore":
         return store_goods(player, item_name, quantity)
     if action == "InnTake":

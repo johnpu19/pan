@@ -36,6 +36,7 @@ from src.money import format_money
 from src.player import create_new_player, load_player
 from src.prices import MAX_PERCENT, RECOVERY_PERCENT_PER_DAY
 from src.roads import all_road_dangers
+from src.rooms import player_title
 from src.storage import (
     clear_message,
     delete_save,
@@ -141,6 +142,7 @@ def render_page(page, **extra):
         ITEM_TEMPLATES=ITEM_TEMPLATES,
         total_stats=compute_total_stats(player),
         standing=standing,
+        title=player_title(player),
         strip=city_strip(player, standing, available_destinations),
         standing_tier=rep_tier(standing),
         trade_bonus=get_trade_bonus(player),

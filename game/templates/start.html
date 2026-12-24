@@ -8,7 +8,7 @@
         main { max-width: 640px; margin: 40px auto; padding: 0 20px; }
         .panel { margin-bottom: 20px; padding: 15px; border: 1px solid #c9b88c; background-color: #fff8dc; }
         .save { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
-        .save + details { margin-top: 8px; font-size: 13px; }
+        .panel details { margin-top: 8px; font-size: 13px; }
         .message { padding: 12px; background-color: #efe3b8; border: 1px solid #b89f5d; margin-bottom: 20px; }
         button { cursor: pointer; padding: 6px 14px; }
         small { color: #7a6a4a; }
@@ -39,6 +39,16 @@
                     <input type="hidden" name="save_id" value="{{ save.id }}">
                     <input type="text" name="name" value="{{ save.name }}" maxlength="{{ MAX_NAME_LENGTH }}" required aria-label="New name">
                     <button type="submit">Rename</button>
+                </form>
+            </details>
+            {# The first click only opens the question; the button inside deletes. #}
+            <details>
+                <summary>Delete</summary>
+                <form method="post" action="{{ url_for('delete_character') }}">
+                    <input type="hidden" name="save_id" value="{{ save.id }}">
+                    <p>Delete {{ save.name }} (level {{ save.level }}) with all their money, goods and caravanserai?
+                        This cannot be undone.</p>
+                    <button type="submit">Yes, delete {{ save.name }}</button>
                 </form>
             </details>
         </div>

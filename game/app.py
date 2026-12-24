@@ -49,6 +49,7 @@ from src.rooms import player_title
 from src.storage import (
     clear_message,
     data_folder,
+    delete_save,
     load_secret_key,
     transaction,
     write_save,
@@ -235,6 +236,19 @@ def rename_character():
     player, message = save
     player["name"] = name
     write_save(save_id, player, message)
+    return redirect(url_for("start"))
+
+
+@app.route("/start/delete", methods=["POST"])
+@in_transaction
+def delete_character():
+    save_id = request.form.get("save_id")
+    if load_player(save_id) is None:
+        return start_screen("That character no longer exists.")
+
+    delete_save(save_id)
+    if session.get("save_id") == save_id:
+        session.clear()
     return redirect(url_for("start"))
 
 

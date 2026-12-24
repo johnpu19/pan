@@ -1521,6 +1521,36 @@ class StartScreenTests(WebTest):
             "/start/rename", data={"save_id": self.save_id, "name": " "})
         self.assertEqual(response.status_code, 400)
 
+    def test_delete_asks_first_and_removes_only_that_character(self):
+        other = self.new_character("Sara")
+        html = self.page("/start")
+        self.assertIn("Yes, delete Sara", html)
+        self.assertIn("This cannot be undone.", html)
+        self.assertEqual(self.client.get("/start/delete").status_code, 405)
+
+        self.client.post("/start/delete", data={"save_id": self.save_id})
+        with transaction(self.database):
+            self.assertIsNone(load_save(self.save_id))
+            self.assertIsNotNone(load_save(other))
+        self.assertIn("Sara", self.page("/"))  # still playing
+
+    def test_deleting_the_character_in_play_leads_to_the_start_screen(self):
+        self.change(lambda player: (change_rep(player["id"], "mosul", 15),
+                                    at_inn_site(player)))
+        self.client.post("/action", data={"action": "BuildInn"})
+        response = self.client.post("/start/delete", data={"save_id": self.save_id})
+        self.assertEqual(response.headers["Location"], "/start")
+        self.assertEqual(self.client.get("/").headers["Location"], "/start")
+        with transaction(self.database):
+            self.assertIsNone(get_inn(self.save_id))
+        self.assertEqual(self.saves(), 0)
+
+    def test_delete_with_an_unknown_save(self):
+        for data in ({}, {"save_id": "nobody"}):
+            response = self.client.post("/start/delete", data=data)
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.saves(), 1)
+
     def test_the_cookie_lasts_a_year(self):
         response = self.client.post("/start/new", data={"name": "Jan"})
         expires = parsedate_to_datetime(

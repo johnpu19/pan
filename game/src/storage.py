@@ -55,6 +55,12 @@ SCHEMA = (
         guarded_until INTEGER NOT NULL DEFAULT 0,
         storage       TEXT NOT NULL DEFAULT '{}'
     )""",
+    """CREATE TABLE IF NOT EXISTS caravanserai_rooms (
+        player_id TEXT NOT NULL,
+        room      TEXT NOT NULL,
+        built_at  INTEGER NOT NULL,
+        PRIMARY KEY (player_id, room)
+    )""",
     "CREATE INDEX IF NOT EXISTS caravanserais_road ON caravanserais(road_id)",
 )
 
@@ -121,6 +127,7 @@ def clear_message(save_id):
 
 def delete_save(save_id):
     """Removes the player, their standing and inn. Their events stay as history."""
+    execute("DELETE FROM caravanserai_rooms WHERE player_id = ?", (save_id,))
     execute("DELETE FROM caravanserais WHERE player_id = ?", (save_id,))
     execute("DELETE FROM reputation WHERE player_id = ?", (save_id,))
     execute("DELETE FROM saves WHERE id = ?", (save_id,))

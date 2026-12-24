@@ -17,6 +17,7 @@ from .map import MAP
 from .money import format_money
 from .prices import get_pressure, move_price, percent_from_normal, price_trend
 from .player import create_new_player, load_player, normalize_player
+from .rooms import ROOMS, get_rooms, true_rumour
 from .storage import delete_save, execute, load_save, transaction, write_save
 from .utils import compute_total_stats, get_market, get_trade_bonus
 from .roads import (
@@ -915,6 +916,174 @@ class InnGuardTests(InnTest):
         self.assertEqual(self.danger(), 2)
 
 
+class RoomTests(InnTest):
+    def setUp(self):
+        super().setUp()
+        self.act("BuildInn")
+        change_rep("a", "mosul", 85)  # 15 + 35 + half of 50: Honoured
+        self.player.update(level=8, gold=10_000)
+
+    def rooms(self):
+        return get_rooms("a")
+
+    def test_level_decides_how_many(self):
+        for level, slots in ((3, 0), (4, 1), (5, 1), (6, 2), (7, 2), (8, 3), (10, 3)):
+            execute("DELETE FROM caravanserai_rooms")
+            self.player["level"] = level
+            for room in ROOMS:
+                self.act("BuildRoom", room)
+            self.assertEqual(len(self.rooms()), slots)
+
+    def test_standing_decides_which(self):
+        self.player["level"] = 8
+        for standing, allowed in (
+            (15, {"Warehouse", "Stables"}),
+            (39, {"Warehouse", "Stables"}),
+            (40, {"Warehouse", "Stables", "Barracks", "Workshop"}),
+            (74, {"Warehouse", "Stables", "Barracks", "Workshop"}),
+            (75, set(ROOMS)),
+        ):
+            execute("UPDATE reputation SET value = ?, half_points = 0", (standing,))
+            built = set()
+            for room in ROOMS:
+                self.player["gold"] = 1500
+                execute("DELETE FROM caravanserai_rooms")
+                self.act("BuildRoom", room)
+                built |= set(self.rooms())
+            self.assertEqual(built, allowed, standing)
+
+    def test_cost_and_refusals(self):
+        self.act("BuildRoom", "Barracks")
+        self.assertEqual(self.player["gold"], 9200)
+        self.assertIn("already have", self.act("BuildRoom", "Barracks"))
+        self.assertIn("Unknown room", self.act("BuildRoom", "Casino"))
+        self.player["gold"] = 399
+        self.assertIn("costs 20 dinars", self.act("BuildRoom", "Stables"))
+        self.assertEqual(self.rooms(), ["Barracks"])
+
+    def test_rooms_stay_when_standing_drops(self):
+        self.act("BuildRoom", "Garden")
+        change_rep("a", "mosul", -100)
+        self.arrive()
+        self.assertEqual(self.rooms(), ["Garden"])
+
+    def test_swapping_gives_no_money_back(self):
+        self.player["level"] = 4
+        self.act("BuildRoom", "Stables")
+        self.assertIn("space for 1", self.act("BuildRoom", "Warehouse"))
+        self.act("RemoveRoom", "Stables")
+        self.assertEqual(self.player["gold"], 9600)
+        self.act("BuildRoom", "Warehouse")
+        self.assertEqual(self.rooms(), ["Warehouse"])
+        self.assertIn("no such room", self.act("RemoveRoom", "Stables"))
+
+    def test_warehouse(self):
+        self.act("BuildRoom", "Warehouse")
+        self.player["caravan"] = {"camels": 9, "cargo": {"Silk": 90}}
+        self.assertIn("room for 80", self.act("InnStore", "Silk", 81))
+        self.act("InnStore", "Silk", 80)
+        self.assertIn("at most 30", self.act("RemoveRoom", "Warehouse"))
+        self.act("InnTake", "Silk", 50)
+        self.act("RemoveRoom", "Warehouse")
+        self.assertEqual(self.rooms(), [])
+
+    def test_stables_shorten_one_journey(self):
+        self.act("BuildRoom", "Stables")
+        self.player["travel"] = new_player()["travel"]
+        for distance in (4, 5):  # only the first journey is shorter
+            self.player["city"] = "damascus"
+            self.player["travel"]["active"] = False
+            _, self.player = handle_action("Travel", self.player, destination="baghdad")
+            self.assertEqual(self.player["travel"]["distance"], distance)
+
+    def test_a_shortened_short_road_still_has_a_halfway_point(self):
+        self.act("BuildRoom", "Stables")
+        self.player.update(city="baghdad", travel=new_player()["travel"])
+        _, self.player = handle_action("Travel", self.player, destination="mosul")
+        self.assertEqual(self.player["travel"]["distance"], 2)
+        with quiet_road():
+            self.assertIn("stop at your caravanserai", self.act("Continue Travel"))
+            self.assertIn("arrive in Mosul", self.act("Continue Travel"))
+        self.assertTrue(self.player["swift_journey"])
+
+    def test_barracks_escort_from_here_only(self):
+        self.act("BuildRoom", "Barracks")
+        self.player["travel"]["escort"] = False
+        self.assertIn("escort you", self.arrive())
+        self.assertTrue(self.player["travel"]["escort"])
+        self.player.update(city="baghdad", travel=new_player()["travel"])
+        _, self.player = handle_action("Travel", self.player, destination="mosul")
+        self.assertFalse(self.player["travel"]["escort"])
+
+    def test_workshop(self):
+        self.player["trade_inventory"]["Silk"] = 7
+        self.assertIn("need your own Workshop", self.act("MakeRobes"))
+        self.act("BuildRoom", "Workshop")
+        self.assertIn("take 8 Silk", self.act("MakeRobes", quantity=4))
+        self.act("MakeRobes", quantity=3)
+        self.assertEqual(self.player["trade_inventory"]["Silk"], 1)
+        self.assertEqual(self.player["trade_inventory"]["Robes"], 3)
+
+    def test_robes_can_be_sold_everywhere_but_not_bought(self):
+        for city in MAP:
+            trader = new_player()
+            trader.update(id="t", city=city)
+            self.assertNotIn("Robes", get_market(trader))
+            _, trader = handle_action("Buy", trader, "Robes")
+            self.assertEqual(trader["gold"], 100)
+            trader["trade_inventory"]["Robes"] = 1
+            self.assertIsNone(get_market(trader)["Robes"]["buy"])
+            price = get_market(trader)["Robes"]["sell"]
+            _, trader = handle_action("Sell", trader, "Robes")
+            self.assertEqual(trader["gold"], 100 + price)
+            self.assertIn(price, (55, 56, 57))  # 55 and a small trade bonus
+
+    def test_majlis_rumours_are_true(self):
+        self.assertIn("as usual", true_rumour())
+        move_price("aleppo", "Silk", -40)
+        self.assertIn("Silk sells 10% below normal in Aleppo", true_rumour())
+        self.now += 2 * DAY
+        change_danger_offset("baghdad-mosul", 1)
+        self.act("BuildRoom", "Majlis")
+        self.assertIn("between Baghdad and Mosul is more dangerous", self.arrive())
+
+    def test_hosting_guests(self):
+        self.assertIn("need your own Majlis", self.act("HostGuests"))
+        self.act("BuildRoom", "Majlis")
+        gold = self.player["gold"]
+        self.act("HostGuests")
+        self.assertIn("already hosted", self.act("HostGuests"))
+        self.assertEqual(self.player["gold"], gold - 60)
+        self.assertEqual(get_rep("a", "baghdad"), 1)
+        self.player["travel"]["inn_hosted"] = False
+        self.player["gold"] = 59
+        self.assertIn("costs 3 dinars", self.act("HostGuests"))
+
+    def test_closing_or_resetting_removes_rooms(self):
+        self.act("BuildRoom", "Garden")
+        self.act("CloseInn")
+        self.assertEqual(self.rooms(), [])
+        self.player["gold"] = 5000
+        self.act("BuildInn")
+        self.act("BuildRoom", "Garden")
+        delete_save("a")
+        self.assertEqual(self.rooms(), [])
+
+    def test_rooms_only_work_at_the_inn_and_add_no_stats(self):
+        stats = compute_total_stats(self.player)
+        for room in ("Warehouse", "Workshop", "Majlis"):
+            self.act("BuildRoom", room)
+        self.assertEqual(compute_total_stats(self.player), stats)
+        self.player["travel"]["progress"] = 1
+        self.player["trade_inventory"]["Silk"] = 5
+        gold = self.player["gold"]
+        for action in ("BuildRoom", "RemoveRoom", "MakeRobes", "HostGuests"):
+            self.act(action, "Workshop")
+        self.assertEqual(self.player["gold"], gold)
+        self.assertEqual(self.player["trade_inventory"]["Silk"], 5)
+        self.assertEqual(len(self.rooms()), 3)
+
+
 class LevelTests(GameTest):
     def test_levels_unlock_camels_escorts_and_desert_track(self):
         player = new_player()
@@ -1064,6 +1233,36 @@ class PageTests(unittest.TestCase):
                 player["inventory_ids"].append(item["instance_id"])
 
         self.change(give)
+
+    def test_rooms_on_the_page(self):
+        def ready(player):
+            at_inn_site(player).update(level=6, gold=10_000)
+            change_rep(player["id"], "mosul", 100)
+
+        self.change(ready)
+
+        def post(action, item_name=""):
+            self.client.post("/action", data={
+                "action": action, "item_name": item_name, "return_to": "world"})
+
+        post("BuildInn")
+        html = self.page("/")
+        self.assertIn("Rooms 0/2", html)
+        self.assertEqual(html.count('value="BuildRoom"'), 6)
+        post("BuildRoom", "Garden")
+        post("BuildRoom", "Workshop")
+        html = self.page("/")
+        self.assertIn("Rooms 2/2", html)
+        self.assertIn("Traveler, Keeper of the Garden", html)
+        self.assertIn("🌴", html)
+        self.assertIn('value="MakeRobes"', html)
+        self.assertNotIn('value="BuildRoom"', html)
+
+        self.change(lambda player: (player["trade_inventory"].update(Robes=2),
+                                    player["travel"].update(active=False)))
+        for path in ("/", "/market"):
+            self.assertIn("<td>–</td>", self.page(path))
+        self.page("/caravan")
 
     def test_moved_prices_are_shown_on_both_pages(self):
         self.change(lambda player: move_price("baghdad", "Silk", -32))

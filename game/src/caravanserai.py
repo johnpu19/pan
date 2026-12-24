@@ -14,13 +14,27 @@ from .caravan import (
     pack_free_space,
     remove_goods,
 )
-from .data import GOODS
+from .data import ALL_GOODS
+from .levels import ROOM_LEVELS
 from .map import MAP
 from .money import format_money
 from .roads import effective_danger
+from .rooms import (
+    HOST_COST,
+    HOST_STANDING,
+    ROOMS,
+    SILK_PER_ROBE,
+    WAREHOUSE_SPACE,
+    add_room,
+    get_rooms,
+    remove_room,
+    room_slots,
+    stop_effects,
+    true_rumour,
+)
 from .storage import execute
 from .utils import compute_total_stats
-from .world import get_rep, record_event, rep_tier, road_id
+from .world import earn_rep, get_rep, record_event, rep_tier, road_id
 
 BUILD_COST = 800
 BUILD_LEVEL = 3
@@ -61,6 +75,7 @@ def get_inn(player_id):
         "income_at": row[1],
         "guarded_until": row[2],
         "storage": json.loads(row[3]),
+        "rooms": get_rooms(player_id),
     }
 
 
@@ -73,17 +88,24 @@ def inn_here(player):
 
 
 def inns_on_map(player_id):
-    """{road_id: {"count", "mine", "guarded"}} for every road with an inn."""
+    """{road_id: {"count", "mine", "guarded", "garden"}} for every road with an inn."""
     rows = execute(
         "SELECT road_id, COUNT(*), "
-        "MAX(CASE WHEN player_id = ? THEN 1 ELSE 0 END), MAX(guarded_until) "
+        "MAX(CASE WHEN player_id = ? THEN 1 ELSE 0 END), MAX(guarded_until), "
+        "MAX(CASE WHEN player_id IN (SELECT player_id FROM caravanserai_rooms "
+        "WHERE room = 'Garden') THEN 1 ELSE 0 END) "
         "FROM caravanserais GROUP BY road_id",
         (player_id,),
     ).fetchall()
     now = int(time.time())
     return {
-        road: {"count": count, "mine": bool(mine), "guarded": guarded_until > now}
-        for road, count, mine, guarded_until in rows
+        road: {
+            "count": count,
+            "mine": bool(mine),
+            "guarded": guarded_until > now,
+            "garden": bool(garden),
+        }
+        for road, count, mine, guarded_until, garden in rows
     }
 
 
@@ -107,10 +129,17 @@ def inn_panel(player):
         panel.update(
             storage=inn["storage"],
             stored=storage_total(inn),
-            capacity=STORAGE_CAPACITY,
+            capacity=storage_capacity(inn),
+            rooms={room: ROOMS[room]["text"] for room in inn["rooms"]},
+            slots=room_slots(player),
+            first_room_level=ROOM_LEVELS[0],
+            room_choices=_room_choices(player, inn),
+            hosted=player["travel"]["inn_hosted"],
+            host_cost=HOST_COST,
+            silk_per_robe=SILK_PER_ROBE,
             carried={
                 good: goods_owned(player, good)
-                for good in GOODS
+                for good in ALL_GOODS
                 if goods_owned(player, good)
             },
             income=income_per_day(player),
@@ -126,6 +155,16 @@ def inn_panel(player):
 
 def storage_total(inn):
     return sum(inn["storage"].values())
+
+
+def storage_capacity(inn):
+    return STORAGE_CAPACITY + (WAREHOUSE_SPACE if "Warehouse" in inn["rooms"] else 0)
+
+
+def best_standing(player):
+    """The owner's best standing in the two end cities of the current road."""
+    travel = player["travel"]
+    return max(get_rep(player["id"], city) for city in (travel["from"], travel["to"]))
 
 
 def road_name(road):
@@ -157,7 +196,7 @@ def missing_to_build(player):
     if player["level"] < BUILD_LEVEL:
         missing.append(f"level {BUILD_LEVEL}")
     ends = (travel["from"], travel["to"])
-    if max(get_rep(player["id"], city) for city in ends) < BUILD_STANDING:
+    if best_standing(player) < BUILD_STANDING:
         cities = " or ".join(MAP[city]["name"] for city in ends)
         missing.append(
             f"{rep_tier(BUILD_STANDING)} standing ({BUILD_STANDING}) in {cities}"
@@ -201,6 +240,8 @@ def close_inn(player):
         return "Empty the storage before you close your caravanserai."
 
     lines = _pay_income(player, inn)
+    for room in inn["rooms"]:
+        remove_room(player["id"], room)
     execute("DELETE FROM caravanserais WHERE player_id = ?", (player["id"],))
     player["gold"] += CLOSE_REFUND
     _tell_both_cities(player, "closed their caravanserai")
@@ -243,7 +284,11 @@ def stop_at_halfway(player):
     inn = inn_here(player)
     if inn is None:
         return ["You reach the halfway point of the road."]
-    return ["You stop at your caravanserai."] + _pay_income(player, inn)
+    lines = ["You stop at your caravanserai."] + _pay_income(player, inn)
+    lines += stop_effects(player, inn["rooms"])
+    if "Majlis" in inn["rooms"]:
+        lines.append(true_rumour())
+    return lines
 
 
 def rest_at_inn(player):
@@ -316,7 +361,7 @@ def store_goods(player, item_name, quantity):
     if owned < quantity:
         return f"You only have {owned} {item_name} with you."
 
-    free = STORAGE_CAPACITY - storage_total(inn)
+    free = storage_capacity(inn) - storage_total(inn)
     if free < quantity:
         return f"Your storage only has room for {free} more unit(s)."
 
@@ -341,3 +386,102 @@ def take_goods(player, item_name, quantity):
     _change_storage(player, inn, item_name, -quantity)
     add_goods(player, item_name, quantity)
     return f"Took {quantity} {item_name} from your caravanserai."
+
+
+def _room_choices(player, inn):
+    """Rooms the owner does not have yet, with what still stands in the way."""
+    standing = best_standing(player)
+    return [
+        {
+            "name": room,
+            "text": details["text"],
+            "cost": details["cost"],
+            "needs": (
+                None
+                if standing >= details["standing"]
+                else f"{rep_tier(details['standing'])} ({details['standing']})"
+            ),
+        }
+        for room, details in ROOMS.items()
+        if room not in inn["rooms"]
+    ]
+
+
+def build_room(player, room):
+    inn = inn_here(player)
+    if inn is None:
+        return "You do not own a caravanserai here."
+    if room not in ROOMS:
+        return "Unknown room."
+    if room in inn["rooms"]:
+        return f"You already have the {room}."
+
+    slots = room_slots(player)
+    if len(inn["rooms"]) >= slots:
+        return (
+            f"At level {player['level']} your caravanserai has space for {slots} "
+            "room(s). Remove one or gain levels."
+        )
+
+    needed = ROOMS[room]["standing"]
+    if best_standing(player) < needed:
+        return (
+            f"The {room} needs {rep_tier(needed)} standing ({needed}) "
+            "at one end of this road."
+        )
+
+    cost = ROOMS[room]["cost"]
+    if player["gold"] < cost:
+        return f"The {room} costs {format_money(cost)}."
+
+    player["gold"] -= cost
+    add_room(player["id"], room)
+    lines = [f"You add the {room} to your caravanserai for {format_money(cost)}."]
+    return "\n".join(lines + stop_effects(player, [room]))
+
+
+def remove_inn_room(player, room):
+    inn = inn_here(player)
+    if inn is None:
+        return "You do not own a caravanserai here."
+    if room not in inn["rooms"]:
+        return "Your caravanserai has no such room."
+    if room == "Warehouse" and storage_total(inn) > STORAGE_CAPACITY:
+        return f"Take goods out until at most {STORAGE_CAPACITY} units are left."
+
+    remove_room(player["id"], room)
+    return f"You clear out the {room}. There is space for another room."
+
+
+def make_robes(player, quantity):
+    inn = inn_here(player)
+    if inn is None or "Workshop" not in inn["rooms"]:
+        return "You need your own Workshop to make robes."
+
+    silk = quantity * SILK_PER_ROBE
+    owned = goods_owned(player, "Silk")
+    if owned < silk:
+        return f"{quantity} Robes take {silk} Silk. You have {owned} with you."
+
+    remove_goods(player, "Silk", silk)
+    add_goods(player, "Robes", quantity)
+    return f"Your workshop turns {silk} Silk into {quantity} Robes."
+
+
+def host_guests(player):
+    inn = inn_here(player)
+    if inn is None or "Majlis" not in inn["rooms"]:
+        return "You need your own Majlis to host guests."
+
+    travel = player["travel"]
+    if travel["inn_hosted"]:
+        return "You have already hosted guests on this journey."
+    if player["gold"] < HOST_COST:
+        return f"Hosting guests costs {format_money(HOST_COST)}."
+
+    player["gold"] -= HOST_COST
+    travel["inn_hosted"] = True
+    lines = [f"You host travellers in your majlis for {format_money(HOST_COST)}."]
+    for city_id in (travel["from"], travel["to"]):
+        lines += earn_rep(player, city_id, HOST_STANDING)
+    return "\n".join(lines)

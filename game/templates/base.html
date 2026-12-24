@@ -278,7 +278,7 @@ Renders a <select> that restores the last submitted value from last_form.
 <body>
 
     <div class="topbar">
-        <span class="topbar-name">{{ player.name }}</span>
+        <span class="topbar-name">{{ player.name }}{% if title %}, {{ title }}{% endif %}</span>
         <div class="topbar-stats">
             <span>❤ <strong>{{ player.current_health }}/{{ total_stats.max_health }}</strong></span>
             <span>💰 <strong>{{ player.gold | money }}</strong></span>

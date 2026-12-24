@@ -3,10 +3,12 @@
 MAX_LEVEL = 10
 ESCORT_LEVEL = 2
 DESERT_TRACK_LEVEL = 3  # used in map.py
+ROOM_LEVELS = (4, 6, 8)  # one more room in your caravanserai at each
 
 UNLOCKS = {
     ESCORT_LEVEL: "You can now hire an escort for your journeys.",
     DESERT_TRACK_LEVEL: "Guides now show you the desert track between Damascus and Mosul.",
+    **{level: "Your caravanserai can now have one more room." for level in ROOM_LEVELS},
 }
 
 

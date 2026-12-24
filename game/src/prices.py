@@ -6,7 +6,7 @@ one off. It fades back to 0, worked out when the price is read; nothing ticks.
 
 import time
 
-from .data import CITIES
+from .data import CITIES, CRAFTED
 from .storage import execute
 
 UNITS_PER_PERCENT = 4
@@ -83,7 +83,11 @@ def move_price(city, good, change):
 
 def price_trend(city, good):
     """'high', 'low' or 'average': today's price against all four cities."""
-    prices = {c: CITIES[c][good]["buy"] * price_factor(c, good) for c in CITIES}
+    prices = {
+        c: (CRAFTED[good] if good in CRAFTED else CITIES[c][good]["buy"])
+        * price_factor(c, good)
+        for c in CITIES
+    }
     average = sum(prices.values()) / len(prices)
     if prices[city] >= average * (1 + TREND_MARGIN):
         return "high"

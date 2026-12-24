@@ -22,6 +22,7 @@ DEFAULT_TRAVEL = {
     "route_name": None,
     "escort": False,
     "inn_rested": False,  # one free rest per journey, see caravanserai.py
+    "inn_hosted": False,
     "encounter": None,  # {"enemy": name, "toll": dirhams or None}
 }
 
@@ -33,6 +34,7 @@ DEFAULT_PLAYER = {
     "level": 1,
     "xp": 0,
     "trade_xp": 0,
+    "swift_journey": False,  # the next journey is a day shorter, see rooms.py
     "visit_trade_rep": 0,  # standing earned by trading since arriving here
     "base_stats": DEFAULT_BASE_STATS,
     "trade_inventory": {good: 0 for good in GOODS},

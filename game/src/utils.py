@@ -1,4 +1,5 @@
-from .data import CITIES
+from .caravan import goods_owned
+from .data import CITIES, CRAFTED
 from .items import get_template
 from .prices import percent_from_normal, price_factor, price_trend
 from .stats import merge_stats, derive_stats_from_base
@@ -62,18 +63,26 @@ def normal_prices(player):
         # SELL_FACTOR keeps these apart; the min() only guards against rounding.
         prices[good] = {"buy": buy, "sell": min(sell, buy - 1)}
 
+    for good, base in CRAFTED.items():
+        prices[good] = {"buy": None, "sell": round(base * (1 + bonus))}
+
     return prices
 
 
 def get_market(player):
-    """Prices this player gets for one unit in their current city today."""
+    """Prices this player gets for one unit in their current city today.
+
+    Crafted goods have no buy price and are only listed when the player has some.
+    """
     city = player["city"]
     market = {}
 
     for good, normal in normal_prices(player).items():
+        if normal["buy"] is None and not goods_owned(player, good):
+            continue
         factor = price_factor(city, good)
         market[good] = {
-            "buy": round(normal["buy"] * factor),
+            "buy": normal["buy"] and round(normal["buy"] * factor),
             "sell": round(normal["sell"] * factor),
             "percent": percent_from_normal(city, good),
             "trend": price_trend(city, good),

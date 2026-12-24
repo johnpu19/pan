@@ -31,6 +31,7 @@ from src.caravanserai import inn_panel, inns_on_map
 from src.data import SPECIALTIES
 from src.encounters import flee_chance
 from src.enemies import CITY_ENEMIES
+from src.inventory_service import loot
 from src.items import ITEM_TEMPLATES
 from src.levels import ESCORT_LEVEL, MAX_LEVEL, max_camels, xp_needed
 from src.map import MAP
@@ -240,7 +241,7 @@ def rename_character():
 
 @app.route("/character")
 def character():
-    return render_page("character")
+    return render_page("character", loot=loot)
 
 
 @app.route("/")

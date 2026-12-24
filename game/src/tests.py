@@ -17,7 +17,7 @@ from .caravanserai import at_halfway, get_inn
 from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
 from .data import CITIES, SPECIALTIES
-from .items import create_item_instance
+from .items import ITEM_TEMPLATES, create_item_instance
 from .levels import add_xp
 from .map import MAP
 from .money import format_money
@@ -143,6 +143,53 @@ class StatsTests(GameTest):
     def test_new_character_can_beat_mercenary(self):
         wins = sum(fight(new_player(), "Mercenary").won for _ in range(300))
         self.assertGreater(wins, 150)
+
+
+def give(player, template_id):
+    item = create_item_instance(template_id)
+    player["owned_items"][item["instance_id"]] = item
+    player["inventory_ids"].append(item["instance_id"])
+    return item["instance_id"]
+
+
+class LootTests(GameTest):
+    def test_sells_everything_but_equipped_items(self):
+        player = give_and_equip(new_player(), "steel_saber")
+        player = give_and_equip(player, "copper_ring")
+        give(player, "steel_saber")  # the same kind as the equipped one
+        give(player, "copper_ring")
+        give(player, "iron_helm")
+        equipment = dict(player["equipment"])
+        message, player = handle_action("SellLoot", player)
+        self.assertEqual(player["gold"], 100 + 50 + 15 + 27)
+        self.assertEqual(message, "Sold 3 item(s) for 4 dinars 12 dirhams.")
+        self.assertEqual(player["equipment"], equipment)
+        self.assertEqual(player["inventory_ids"], [])
+        self.assertEqual(set(player["owned_items"]),
+                         {item for item in equipment.values() if item})
+
+    def test_an_equipped_item_listed_twice_is_still_kept(self):
+        player = give_and_equip(new_player(), "steel_saber")
+        saber = player["equipment"]["weapon"]
+        player["inventory_ids"].append(saber)  # a damaged save
+        message, player = handle_action("SellLoot", player)
+        self.assertIn("no loot", message)
+        self.assertIn(saber, player["owned_items"])
+
+    def test_nothing_to_sell_and_unknown_items(self):
+        player = new_player()
+        self.assertIn("no loot", handle_action("SellLoot", player)[0])
+        player["inventory_ids"].append("missing")
+        self.assertIn("no loot", handle_action("SellLoot", player)[0])
+        self.assertEqual(player["gold"], 100)
+
+    def test_pays_the_same_as_selling_one_by_one(self):
+        together, one_by_one = new_player(), new_player()
+        for template_id in ITEM_TEMPLATES:
+            give(together, template_id)
+            handle_action("SellItem", one_by_one, give(one_by_one, template_id))
+        _, together = handle_action("SellLoot", together)
+        self.assertEqual(together["gold"], one_by_one["gold"])
 
 
 class EconomyTests(GameTest):
@@ -1368,6 +1415,17 @@ class PageTests(WebTest):
             execute("INSERT INTO caravanserais (player_id, road_id, built_at, income_at) "
                     "VALUES ('b', 'aleppo-mosul', 0, 0)")
         self.assertIn("<title>A caravanserai</title>", self.page("/"))
+
+    def test_sell_all_loot_shows_the_total_first(self):
+        self.assertNotIn("SellLoot", self.page("/character"))
+        self.change(lambda player: (give(player, "steel_saber"), give(player, "iron_helm")))
+        html = self.page("/character")
+        self.assertIn("Sell all loot (2 item(s), 3 dinars 17 dirhams)", html)
+        self.assertIn("confirm('Sell 2 item(s) for 3 dinars 17 dirhams?", html)
+        response = self.client.post(
+            "/action", data={"action": "SellLoot", "return_to": "character"})
+        self.assertEqual(response.headers["Location"], "/character")
+        self.assertIn("Sold 2 item(s) for 3 dinars 17 dirhams.", self.page("/character"))
 
     def test_reset_deletes_the_character_and_opens_the_start_screen(self):
         self.assertEqual(self.client.get("/reset").headers["Location"], "/start")

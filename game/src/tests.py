@@ -720,11 +720,93 @@ class InnOwnerTests(InnTest):
         for move in elsewhere:
             move()
             gold = self.player["gold"]
-            for action in ("InnRest", "InnStore", "InnTake", "CloseInn"):
+            for action in ("HireGuards", "InnRest", "InnStore", "InnTake", "CloseInn"):
                 self.assertIn("do not own", self.act(action, "Silk"))
             self.assertEqual(self.player["gold"], gold)
             self.assertEqual(self.player["current_health"], 10)
             self.assertEqual(get_inn("a")["storage"], {"Silk": 2})
+
+
+class InnGuardTests(InnTest):
+    def setUp(self):
+        super().setUp()
+        self.act("BuildInn")
+        self.player["gold"] = 1000
+
+    def danger(self):
+        return effective_danger("baghdad", "mosul")[0]
+
+    def test_guards_make_the_road_safer_for_another_player(self):
+        self.act("HireGuards")
+        self.assertEqual(self.player["gold"], 895)
+        other = create_new_player("b", "Sara")
+        _, other = handle_action("Travel", other, destination="mosul")
+        self.assertEqual(other["travel"]["danger"], 1)
+        self.assertEqual(effective_danger("aleppo", "mosul"), (3, 0))
+        self.assertEqual(execute("SELECT COUNT(*) FROM road_state").fetchone()[0], 0)
+
+    def test_both_cities_hear_about_guards(self):
+        self.act("HireGuards")
+        for city in ("baghdad", "mosul"):
+            self.assertEqual(
+                recent_events(city, 1)[0]["summary"],
+                "Jan hired guards for the caravanserai on the Tigris road.")
+
+    def test_two_guarded_inns_do_not_stack(self):
+        change_danger_offset("baghdad-mosul", 2)
+        self.act("HireGuards")
+        other = at_inn_site(create_new_player("b", "Sara"))
+        change_rep("b", "mosul", 15)
+        _, other = handle_action("BuildInn", other)
+        handle_action("HireGuards", other)
+        self.assertGreater(get_inn("b")["guarded_until"], self.now)
+        self.assertEqual(effective_danger("baghdad", "mosul"), (3, 1))
+
+    def test_danger_stays_between_one_and_five(self):
+        change_danger_offset("baghdad-mosul", -1)
+        self.act("HireGuards")
+        self.assertEqual(effective_danger("baghdad", "mosul"), (1, -1))
+
+        # 4 + 2 is held at 5, and guards still take one off that.
+        change_danger_offset("damascus-mosul", 2)
+        execute("UPDATE caravanserais SET road_id = 'damascus-mosul'")
+        self.assertEqual(effective_danger("damascus", "mosul")[0], 4)
+
+    def test_at_most_fourteen_days(self):
+        self.act("HireGuards")
+        self.assertIn("14 days", self.act("HireGuards"))
+        self.assertEqual(get_inn("a")["guarded_until"], self.now + 14 * DAY)
+        self.assertIn("at most 14 days", self.act("HireGuards"))
+        self.assertEqual(self.player["gold"], 790)
+        self.now += 7 * DAY
+        self.act("HireGuards")
+        self.assertEqual(get_inn("a")["guarded_until"], self.now + 14 * DAY)
+
+    def test_guards_leave_without_debt(self):
+        self.act("HireGuards")
+        self.now += 7 * DAY - 1
+        self.assertEqual(self.danger(), 1)
+        self.now += 1
+        self.assertEqual(self.danger(), 2)
+        self.now += 30 * DAY
+        self.assertEqual(self.player["gold"], 895)
+        self.act("HireGuards")  # starts from today, not from when they left
+        self.assertEqual(get_inn("a")["guarded_until"], self.now + 7 * DAY)
+
+    def test_guards_need_money(self):
+        self.player["gold"] = 104
+        self.assertIn("Guards cost", self.act("HireGuards"))
+        self.assertEqual((self.player["gold"], self.danger()), (104, 2))
+
+    def test_guards_raise_income(self):
+        self.act("HireGuards")
+        self.now += DAY
+        self.assertIn("2 dinars 10 dirhams", self.arrive())  # 10 * (6 - 1)
+
+    def test_guards_leave_when_the_inn_closes(self):
+        self.act("HireGuards")
+        self.act("CloseInn")
+        self.assertEqual(self.danger(), 2)
 
 
 class LevelTests(GameTest):

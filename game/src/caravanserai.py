@@ -5,6 +5,7 @@ Income is worked out from a timestamp when the owner arrives; nothing ticks.
 
 import json
 import time
+from math import ceil
 
 from .caravan import (
     add_goods,
@@ -29,6 +30,9 @@ REST_HEALTH = 0.5
 INCOME_PER_STEP = 10  # dirhams per day for each step of danger below INCOME_BASE
 INCOME_BASE = 6
 MAX_INCOME_DAYS = 7
+GUARD_COST = 105
+GUARD_DAYS = 7
+MAX_GUARD_DAYS = 14
 DAY = 24 * 60 * 60
 
 
@@ -207,6 +211,36 @@ def rest_at_inn(player):
         "You rest at your own caravanserai. "
         f"Health: {player['current_health']} / {max_health}."
     )
+
+
+def hire_guards(player):
+    """Guards make the road safer for everyone, see roads.effective_danger."""
+    inn = inn_here(player)
+    if inn is None:
+        return "You do not own a caravanserai here."
+
+    now = int(time.time())
+    guarded_until = max(now, inn["guarded_until"]) + GUARD_DAYS * DAY
+    if guarded_until > now + MAX_GUARD_DAYS * DAY:
+        return f"Guards can be paid for at most {MAX_GUARD_DAYS} days ahead."
+    if player["gold"] < GUARD_COST:
+        return f"Guards cost {format_money(GUARD_COST)} for {GUARD_DAYS} days."
+
+    player["gold"] -= GUARD_COST
+    execute(
+        "UPDATE caravanserais SET guarded_until = ? WHERE player_id = ?",
+        (guarded_until, player["id"]),
+    )
+    _tell_both_cities(player, "hired guards for the caravanserai")
+    return (
+        f"You pay the guards {format_money(GUARD_COST)}. They watch the road "
+        f"for {guard_days_left(guarded_until)} days."
+    )
+
+
+def guard_days_left(guarded_until):
+    """Days of guarding left, counting a started day as a whole one."""
+    return ceil(max(0, guarded_until - int(time.time())) / DAY)
 
 
 def _change_storage(player, inn, item_name, amount):

@@ -14,6 +14,7 @@ from .caravan import (
 from .caravanserai import (
     build_inn,
     close_inn,
+    hire_guards,
     rest_at_inn,
     store_goods,
     take_goods,
@@ -298,6 +299,8 @@ def _perform(action, player, item_name, quantity, destination):
         return close_inn(player)
     if action == "InnRest":
         return rest_at_inn(player)
+    if action == "HireGuards":
+        return hire_guards(player)
     if action == "InnStore":
         return store_goods(player, item_name, quantity)
     if action == "InnTake":

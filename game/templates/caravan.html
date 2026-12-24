@@ -6,7 +6,7 @@
 
     <div class="section">
         <h3>Caravan Status</h3>
-        {{ caravan_display(player, max_camels, PACK_CAPACITY, caravan_capacity) }}
+        {{ caravan_display(player, max_camels, PACK_CAPACITY, caravan_capacity, sealed) }}
         <ul>
             <li>Camels: <strong>{{ player.caravan.camels }}</strong> (your level allows {{ max_camels }})</li>
             <li>Cargo capacity: <strong>{{ caravan_capacity }}</strong> units

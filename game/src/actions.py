@@ -24,8 +24,9 @@ from .caravanserai import (
     take_goods,
 )
 from .combat import fight, fight_scene
+from .contracts import give_up, hand_over, settle, take_contract, with_lines
 from .data import SPECIALTIES
-from .encounters import resolve_encounter
+from .encounters import hunt, resolve_encounter
 from .enemies import CITY_ENEMIES, with_article
 from .inventory_service import (
     drop_item,
@@ -39,6 +40,7 @@ from .map import MAP
 from .money import format_money
 from .player import normalize_player
 from .prices import move_price, percent_from_normal, trade_total
+from .stolen import pick_up_goods
 from .travel import continue_travel, start_travel
 from .utils import compute_total_stats, normal_prices
 from .world import earn_rep, event_place, record_event
@@ -55,6 +57,9 @@ CITY_ONLY_ACTIONS = {
     "BuyMax": "trade",
     "Sell": "trade",
     "SellAll": "trade",
+    "TakeContract": "take a contract",
+    "HandOver": "hand over goods",
+    "PickUp": "pick up goods",
     "Rest": "rest at a caravanserai",
     "Visit Healer": "visit a hakim",
     "Train": "train",
@@ -329,6 +334,16 @@ def _perform(action, player, item_name, quantity, destination):
     if action == "Continue Travel":
         return continue_travel(player)
 
+    if action == "TakeContract":
+        return take_contract(player, item_name)
+    if action == "HandOver":
+        return hand_over(player, item_name)
+    if action == "GiveUp":
+        return give_up(player, item_name)
+    if action == "PickUp":
+        return "\n".join(pick_up_goods(player)) or "Nothing is waiting for you here."
+    if action == "Hunt":
+        return hunt(player)
     if action == "Fight":
         return city_fight(player, item_name)
     if action == "Rest":
@@ -384,6 +399,9 @@ def _perform(action, player, item_name, quantity, destination):
 
 def handle_action(action, player, item_name=None, quantity=1, destination=None):
     """Returns (message, updated player)."""
-    message = _perform(action, player, item_name, quantity, destination)
+    ran_out = settle(player)
+    message = with_lines(
+        _perform(action, player, item_name, quantity, destination), ran_out
+    )
     # Taking off vitality gear can leave health above the new maximum.
     return message, normalize_player(player)

@@ -64,6 +64,16 @@
             <title>Danger {{ road_danger }}</title>
         </line>
         {% endif %}
+        {% if pair in bandits %}
+        {# A third of the way, so he does not cover an inn. #}
+        {% set bandit_x = ax + (bx - ax) / 3 %}
+        {% set bandit_y = ay + (by - ay) / 3 %}
+        <g class="bandit-icon">
+            <title>{{ bandits[pair].name }}, {{ bandits[pair].trait }}: {{ bandits[pair].trait_text }}</title>
+            <circle cx="{{ bandit_x }}" cy="{{ bandit_y }}" r="9" fill="#f9f5e3" stroke="#8b1a1a" stroke-width="1.5" />
+            <text x="{{ bandit_x }}" y="{{ bandit_y + 4 }}" text-anchor="middle" font-size="10">🗡</text>
+        </g>
+        {% endif %}
         {% if pair in inns %}
         {% set inn = inns[pair] %}
         {# Beside the road while you travel on it, so your marker does not cover it. #}
@@ -174,6 +184,16 @@
     
     <!-- ── Text panel below map ── -->
     <div style="margin-top:16px">
+        {% if bandits %}
+            <p style="margin-bottom:4px">🗡 <strong>Wanted bandits</strong></p>
+            <ul style="margin-top:0; font-size:14px">
+                {% for road, bandit in bandits.items() %}
+                    {% set ends = road.split("-") %}
+                    <li>{{ bandit.name }}, {{ bandit.trait }} ({{ bandit.trait_text }}):
+                        {{ MAP[ends[0]].name }} to {{ MAP[ends[1]].name }}</li>
+                {% endfor %}
+            </ul>
+        {% endif %}
         {% if player.travel.active %}
             <p>
                 Traveling from
@@ -235,11 +255,19 @@
                 <button type="submit" name="action" value="Continue Travel">Continue Travel</button>
             </form>
         {% endif %}
+        {% set home = [player.travel.from, player.travel.to] | sort | join("-") %}
+        {% if home in bandits and not player.travel.encounter and not player.travel.hunted %}
+            <form method="post" action="{{ url_for('action') }}">
+                <input type="hidden" name="return_to" value="world">
+                <button type="submit" name="action" value="Hunt">Hunt {{ bandits[home].name }} ({{ bandits[home].trait }})</button>
+            </form>
+        {% endif %}
+        {% include "_contracts.html" %}
         {% if inn_panel %}{% include "_inn_panel.html" %}{% endif %}
     {% else %}
         <h3>{{ MAP[player.city].name }}</h3>
         {% from "_caravan_display.html" import caravan_display %}
-        {{ caravan_display(player, max_camels, PACK_CAPACITY, caravan_capacity) }}
+        {{ caravan_display(player, max_camels, PACK_CAPACITY, caravan_capacity, sealed) }}
 
         <h4>Souq</h4>
         <table>
@@ -267,6 +295,21 @@
             <button type="submit" name="action" value="SellAll">Sell all goods</button>
         </form>
         <p><a href="{{ url_for('market') }}">Full souq and training →</a></p>
+
+        {% include "_contracts.html" %}
+
+        <h4>Notice board</h4>
+        {% for offer in notice_board %}
+            <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
+                <input type="hidden" name="return_to" value="world">
+                <input type="hidden" name="item_name" value="{{ offer.offer_id }}">
+                {{ offer.text }}: {{ offer.reward | money }}, {{ offer.days }} days.
+                {% if offer.missing %}<em>{{ offer.missing }}</em>
+                {% else %}<button type="submit" name="action" value="TakeContract">Take</button>{% endif %}
+            </form>
+        {% else %}
+            <p>Nothing new right now.</p>
+        {% endfor %}
 
         {% if not player.travel.encounter %}
             <h4>Fight</h4>

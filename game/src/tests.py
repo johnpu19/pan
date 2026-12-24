@@ -13,8 +13,16 @@ _test_data = tempfile.TemporaryDirectory()
 os.environ["CARAVANS_DATA"] = _test_data.name
 
 from .actions import handle_action
-from .caravan import goods_owned
+from .bandits import NAMES, TRAITS, bandit_enemy, bandit_on, living_bandits
+from .caravan import goods_owned, pack_free_space
 from .caravanserai import at_halfway, get_inn
+from .contracts import (
+    MAX_CONTRACTS,
+    board,
+    missing_to_take,
+    open_contracts,
+)
+from .encounters import flee_chance, roll_encounter
 from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
 from .data import CITIES, SPECIALTIES
@@ -22,9 +30,10 @@ from .items import ITEM_TEMPLATES, create_item_instance
 from .levels import add_xp
 from .map import MAP
 from .money import format_money
-from .prices import get_pressure, move_price, percent_from_normal, price_trend
+from .prices import get_pressure, move_price, percent_from_normal, price_trend, trade_total
 from .player import clean_name, create_new_player, load_player, normalize_player
 from .rooms import ROOMS, get_rooms, true_rumour
+from .stolen import stolen_from, waiting_goods
 from .storage import data_folder, delete_save, execute, load_save, transaction, write_save
 from .utils import compute_total_stats, get_market, get_trade_bonus
 from .roads import (
@@ -1183,6 +1192,536 @@ class RoomTests(InnTest):
         self.assertEqual(len(self.rooms()), 3)
 
 
+def put_bandit(road="baghdad-mosul", trait="Tough", name="Zahir the Grey"):
+    """Make him the only bandit at large. The other places stay empty."""
+    execute("DELETE FROM bandits")
+    for filler in ("Filler One", "Filler Two"):
+        execute("INSERT INTO bandits (name, road_id, trait, appeared_at, beaten_at) "
+                "VALUES (?, 'x', 'Tough', 0, 9999999999)", (filler,))
+    execute("INSERT INTO bandits (name, road_id, trait, appeared_at) VALUES (?, ?, ?, 0)",
+            (name, road, trait))
+    return bandit_on(road)
+
+
+class BanditTest(GameTest):
+    def setUp(self):
+        super().setUp()
+        self.now = 1_000_000
+        clock = patch("time.time", side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def on_tigris(self, player=None, progress=1):
+        player = on_the_road(player or new_player())
+        player["travel"].update(progress=progress, encounter=None, hunted=False)
+        return player
+
+    def meet(self, player, won=None, action="RoadFight"):
+        """Hunt the bandit of the Tigris road, then act. won decides the fight."""
+        _, player = handle_action("Hunt", player)
+        self.assertIsNotNone(player["travel"]["encounter"])
+        if won is None:
+            return handle_action(action, player)
+        result = FightResult(won, enemy=player["travel"]["encounter"]["name"])
+        with patch("src.encounters.fight", return_value=result):
+            return handle_action(action, player)
+
+
+class BanditTests(BanditTest):
+    def test_three_on_different_roads_and_the_same_for_everyone(self):
+        bandits = living_bandits()
+        self.assertEqual(len(bandits), 3)
+        self.assertEqual(len({b["road_id"] for b in bandits}), 3)
+        self.assertEqual(len({b["name"] for b in bandits}), 3)
+        self.now += 100 * DAY  # they stay until someone beats them
+        self.assertEqual(living_bandits(), bandits)
+
+    def test_a_new_one_comes_a_day_after_one_is_beaten(self):
+        first = living_bandits()
+        execute("UPDATE bandits SET beaten_at = ? WHERE id = ?", (self.now, first[0]["id"]))
+        self.now += DAY - 1
+        self.assertEqual(living_bandits(), first[1:])
+        self.now += 1
+        after = living_bandits()
+        self.assertEqual(after[:2], first[1:])
+        self.assertEqual(len(after), 3)
+        self.assertEqual(len({b["road_id"] for b in after}), 3)
+
+    def test_traits_change_only_his_own_fight(self):
+        plain = bandit_enemy("Z", "Greedy")
+        self.assertEqual((plain.health, bandit_enemy("Z", "Tough").health), (60, 84))
+        self.assertEqual(bandit_enemy("Z", "Fierce").damage_max, plain.damage_max + 2)
+        self.assertEqual(bandit_enemy("Z", "Quick").dodge_chance, 25)
+        player = self.on_tigris()
+        usual, stats = flee_chance(player), compute_total_stats(player)
+        tolls = {}
+        for trait in TRAITS:
+            put_bandit(trait=trait)
+            _, met = handle_action("Hunt", self.on_tigris())
+            tolls[trait] = met["travel"]["encounter"]["toll"]
+            self.assertEqual(flee_chance(met), usual - 25 * (trait == "Watchful"))
+            self.assertEqual(compute_total_stats(met), stats)
+        self.assertEqual(tolls, {t: 20 if t == "Greedy" else 10 for t in TRAITS})
+
+    def test_a_new_character_has_a_fair_chance(self):
+        random.seed(5)
+        for trait in TRAITS:
+            wins = sum(
+                fight(new_player(), "Desert Bandit", enemy=bandit_enemy("Z", trait)).won
+                for _ in range(300))
+            self.assertGreater(wins, 120, trait)
+            if trait == "Tough":  # and he is worth being afraid of
+                self.assertLess(wins, 220)
+
+    def test_hunt_rules(self):
+        self.assertIn("only hunt", handle_action("Hunt", new_player())[0])
+        put_bandit(road="aleppo-mosul")
+        self.assertIn("No named bandit", handle_action("Hunt", self.on_tigris())[0])
+        put_bandit()
+        _, player = self.meet(self.on_tigris(), action="RoadPay")
+        self.assertEqual(player["gold"], 90)
+        self.assertIn("already hunted", handle_action("Hunt", player)[0])
+        player["travel"] = new_player()["travel"]
+        _, player = handle_action("Travel", player, destination="mosul")
+        self.assertIn("Zahir the Grey blocks", handle_action("Hunt", player)[0])
+
+    def test_he_shows_up_by_himself_on_his_road_only(self):
+        put_bandit()
+        for road, expected in ((("baghdad", "mosul"), True), (("baghdad", "damascus"), False)):
+            random.seed(2)
+            names = set()
+            for _ in range(60):
+                player = self.on_tigris()
+                player["travel"].update({"from": road[0], "to": road[1], "danger": 25})
+                roll_encounter(player, player["travel"])
+                names.add(player["travel"]["encounter"].get("name"))
+            self.assertIn(None, names)
+            self.assertEqual("Zahir the Grey" in names, expected)
+
+    def test_beating_him_is_news_in_both_cities_once(self):
+        put_bandit()
+        message, _ = self.meet(self.on_tigris(), won=True)
+        self.assertIn("You defeated Zahir the Grey.", message["text"])
+        for city in ("baghdad", "mosul"):
+            self.assertEqual([e["summary"] for e in recent_events(city)],
+                             ["Jan beat Zahir the Grey on the Tigris road."])
+        self.assertIsNone(bandit_on("baghdad-mosul"))
+        self.assertEqual(effective_danger("baghdad", "mosul"), (1, -1))
+
+    def test_a_lost_fight_leaves_him_at_large(self):
+        put_bandit()
+        message, _ = self.meet(self.on_tigris(), won=False)
+        self.assertIn("Zahir the Grey beat you.", message["text"])
+        self.assertIsNotNone(bandit_on("baghdad-mosul"))
+
+    def test_someone_else_beat_him_while_he_blocked_your_way(self):
+        put_bandit()
+        _, player = handle_action("Hunt", self.on_tigris())
+        self.meet(self.on_tigris(create_new_player("b", "Sara")), won=True)
+        message, player = handle_action("RoadFight", player)
+        self.assertIn("Someone else has beaten Zahir", message)
+        self.assertIsNone(player["travel"]["encounter"])
+
+    def test_a_watchful_bandit_is_harder_to_flee_from(self):
+        for trait, outcome in (("Tough", "You escape"), ("Watchful", "You get away from")):
+            put_bandit(trait=trait)
+            with patch("src.encounters.random.randint", return_value=50):
+                message, _ = self.meet(self.on_tigris(), action="RoadFlee")
+            self.assertIn(outcome, message)
+
+    def test_a_real_fight_uses_his_name_and_bandit_loot(self):
+        random.seed(1)
+        put_bandit()
+        for _ in range(30):
+            result = fight(new_player(), "Desert Bandit", enemy=bandit_enemy("Zahir the Grey", "Quick"))
+            self.assertNotIn("the Zahir", " ".join(result.log))
+        self.assertEqual(len(set(NAMES)), len(NAMES))
+
+
+class StolenGoodsTests(BanditTest):
+    def setUp(self):
+        super().setUp()
+        put_bandit()
+
+    def loaded(self, player_id="a", name="Jan", progress=1):
+        player = self.on_tigris(create_new_player(player_id, name), progress)
+        player["caravan"] = {"camels": 2, "cargo": {"Silk": 10, "Dates": 5}}
+        return player
+
+    def test_he_keeps_what_he_takes_and_you_get_it_back(self):
+        message, player = self.meet(self.loaded(), won=False)
+        self.assertIn("Zahir the Grey keeps it until he is beaten", message["text"])
+        self.assertEqual(player["caravan"]["cargo"], {"Silk": 5, "Dates": 2})
+        self.assertEqual(stolen_from("a"), [
+            {"bandit": "Zahir the Grey", "road_id": "baghdad-mosul",
+             "goods": {"Dates": 3, "Silk": 5}}])
+
+        self.now += 60 * DAY
+        self.on_tigris(player)
+        gold = player["gold"]
+        message, player = self.meet(player, won=True)
+        self.assertIn("You get back 3 Dates, 5 Silk.", message["text"])
+        self.assertEqual(goods_owned(player, "Silk"), 10)
+        self.assertEqual(goods_owned(player, "Dates"), 5)
+        self.assertEqual(player["gold"], gold)  # no finder's reward for your own
+        self.assertEqual((stolen_from("a"), waiting_goods("a")), ([], {}))
+
+    def test_a_failed_escape_counts_too(self):
+        with patch("src.encounters.random.randint", return_value=100):
+            message, _ = self.meet(self.loaded(), action="RoadFlee")
+        self.assertIn("keeps it until he is beaten", message)
+        self.assertEqual(stolen_from("a")[0]["goods"], {"Dates": 2, "Silk": 3})
+
+    def test_ordinary_robbers_keep_nothing(self):
+        player = on_the_road(self.loaded())
+        with patch("src.encounters.fight", return_value=FightResult(False)):
+            handle_action("RoadFight", player)
+        self.assertEqual(stolen_from("a"), [])
+
+    def test_someone_else_beats_him(self):
+        self.meet(self.loaded(), won=False)  # Silk 5 * 30 + Dates 3 * 8 = 174
+        _, sara = self.meet(self.on_tigris(create_new_player("b", "Sara")), won=True)
+        self.assertEqual(sara["gold"], 135)
+        self.assertEqual(goods_owned(sara, "Silk"), 0)
+        self.assertEqual(waiting_goods("a"), {"baghdad": {"Dates": 3, "Silk": 5}})
+        self.assertEqual(waiting_goods("b"), {})
+
+    def test_the_reward_is_capped(self):
+        player = self.loaded()
+        player["caravan"] = {"camels": 20, "cargo": {"Silk": 200}}
+        self.meet(player, won=False)
+        _, sara = self.meet(self.on_tigris(create_new_player("b", "Sara")), won=True)
+        self.assertEqual(sara["gold"], 200)
+
+    def test_goods_wait_in_the_nearer_city(self):
+        for progress, city in ((1, "baghdad"), (2, "mosul")):
+            put_bandit()
+            execute("DELETE FROM waiting_goods")
+            self.meet(self.loaded(), won=False)
+            self.meet(self.on_tigris(create_new_player("b", "Sara"), progress), won=True)
+            self.assertEqual(list(waiting_goods("a")), [city])
+
+    def test_what_does_not_fit_waits_too(self):
+        _, player = self.meet(self.loaded(), won=False)
+        player["caravan"] = {"camels": 0, "cargo": {}}
+        player["trade_inventory"]["Spices"] = 6
+        self.on_tigris(player)
+        message, player = self.meet(player, won=True)
+        self.assertEqual(goods_owned(player, "Dates") + goods_owned(player, "Silk"), 4)
+        self.assertEqual(waiting_goods("a"), {"baghdad": {"Silk": 4}})
+        self.assertIn("No room for 4 Silk: it waits for you in Baghdad", message["text"])
+
+    def test_picked_up_on_arrival_and_by_button(self):
+        execute("INSERT INTO waiting_goods VALUES ('mosul', 'a', 'Silk', 14)")
+        player = self.on_tigris(progress=2)
+        self.now += 300 * DAY
+        self.assertIn("while traveling", handle_action("PickUp", player)[0])
+        with quiet_road():
+            message, player = handle_action("Continue Travel", player)
+        self.assertIn("You pick up your goods: 10 Silk.", message)
+        self.assertEqual(waiting_goods("a"), {"mosul": {"Silk": 4}})
+        self.assertIn("No room", handle_action("PickUp", player)[0])
+        _, player = handle_action("Sell", player, "Silk", 10)
+        _, player = handle_action("PickUp", player)
+        self.assertEqual(goods_owned(player, "Silk"), 4)
+        self.assertEqual(waiting_goods("a"), {})
+        self.assertIn("Nothing is waiting", handle_action("PickUp", player)[0])
+
+    def test_deleting_a_character_clears_their_goods(self):
+        self.meet(self.loaded(), won=False)
+        execute("INSERT INTO waiting_goods VALUES ('mosul', 'a', 'Silk', 14)")
+        delete_save("a")
+        self.assertEqual((stolen_from("a"), waiting_goods("a")), ([], {}))
+
+
+class ContractTest(BanditTest):
+    def setUp(self):
+        super().setUp()
+        put_bandit(road="aleppo-damascus")
+        self.player = new_player()
+
+    def act(self, action, item_name=None, quantity=1):
+        message, self.player = handle_action(action, self.player, item_name, quantity)
+        return message
+
+    def offer(self, kind, to_city=None):
+        """Wait until the Baghdad board shows such an offer."""
+        for _ in range(500):
+            for offer in board(self.player["city"]):
+                if offer["kind"] == kind and to_city in (None, offer["to_city"]):
+                    return offer
+            self.now += 3600
+        self.fail(f"no {kind} offer")
+
+    def take(self, kind, to_city=None):
+        offer = self.offer(kind, to_city)
+        self.assertIn("You agree", self.act("TakeContract", offer["offer_id"]))
+        return offer
+
+    def walk_to(self, city):
+        with quiet_road(), patch("src.travel.roll_encounter", return_value=None):
+            message, self.player = handle_action("Travel", self.player, destination=city)
+            while self.player["travel"]["active"]:
+                message = self.act("Continue Travel")
+        return message
+
+
+class ContractTests(ContractTest):
+    def test_the_board_is_the_same_for_everyone_and_changes_hourly(self):
+        self.now -= self.now % 3600
+        before = board("mosul")
+        self.now += 3599
+        self.assertEqual(board("mosul"), before)
+        self.now += 1
+        self.assertNotEqual(board("mosul"), before)
+        self.assertNotEqual(board("aleppo"), board("mosul"))
+
+    def test_offers_make_sense(self):
+        for city in MAP:
+            for hour in range(200):
+                offers = board(city, hour)
+                self.assertEqual(len(offers), 4)
+                self.assertEqual({o["kind"] for o in offers[:2]}, {"deliver", "supply"})
+                for offer in offers:
+                    if offer["kind"] == "deliver":
+                        self.assertIn(offer["to_city"], MAP[city]["connections"])
+                        self.assertIn(offer["quantity"], range(5, 11))
+                    elif offer["kind"] == "supply":
+                        self.assertNotIn(offer["good"], SPECIALTIES[city]["makes"])
+                        self.assertIn(offer["quantity"], range(5, 16))
+
+    def test_deliver(self):
+        offer = self.take("deliver", "mosul")
+        self.assertEqual(offer["reward"], 34)  # 3 days * 8 + danger 2 * 5
+        self.assertEqual(pack_free_space(self.player), 10 - offer["quantity"])
+        self.assertIn("You earn 1 dinar 14 dirhams", self.walk_to("mosul"))
+        self.assertEqual(self.player["gold"], 134)
+        self.assertEqual(get_rep("a", "mosul"), 2)
+        self.assertEqual(open_contracts("a"), [])
+        self.assertEqual(pack_free_space(self.player), 10)
+
+    def test_two_players_can_take_the_same_offer(self):
+        offer = self.take("deliver", "mosul")
+        message, _ = handle_action(
+            "TakeContract", create_new_player("b", "Sara"), offer["offer_id"])
+        self.assertIn("You agree", message)
+
+    def test_sealed_goods_cannot_be_turned_into_money(self):
+        offer = self.take("deliver", "mosul")
+        good = offer["good"]
+        for action in ("Sell", "LoadCargo", "UnloadCargo", "InnStore"):
+            self.act(action, good, 1)
+        self.act("SellAll")
+        self.assertEqual(self.player["gold"], 100)
+        self.assertEqual(goods_owned(self.player, good), 0)
+
+        at_inn_site(self.player)
+        change_rep("a", "mosul", 85)
+        self.player.update(level=8, gold=5000)
+        self.act("BuildInn")
+        self.act("BuildRoom", "Workshop")
+        execute("UPDATE contracts SET good = 'Silk'")
+        self.assertIn("only have 0", self.act("InnStore", "Silk"))
+        self.assertIn("You have 0", self.act("MakeRobes"))
+
+    def test_robbers_leave_sealed_goods_alone(self):
+        self.take("deliver", "mosul")
+        self.player["caravan"] = {"camels": 1, "cargo": {"Silk": 2}}
+        on_the_road(self.player)
+        with patch("src.encounters.fight", return_value=FightResult(False)):
+            self.act("RoadFight")
+        self.assertEqual(self.player["caravan"]["cargo"], {"Silk": 1})
+        self.assertEqual(len(open_contracts("a")), 1)
+
+    def test_sealed_goods_take_up_room(self):
+        self.player.update(gold=5000)
+        self.player["caravan"]["camels"] = 1
+        quantity = self.take("deliver", "mosul")["quantity"]
+        self.act("BuyMax", "Dates")
+        self.assertEqual(goods_owned(self.player, "Dates"), 20 - quantity)
+        self.assertIn("full", self.act("BuyMax", "Dates"))
+        self.act("SellCamel")
+        self.assertEqual(self.player["caravan"]["camels"], 1)
+        self.act("SellAll")
+        self.assertIn("You sold 1 camel", self.act("SellCamel"))
+        self.assertIn("full" if quantity == 10 else "Bought", self.act("BuyMax", "Dates"))
+        self.assertEqual(goods_owned(self.player, "Dates"), 10 - quantity)
+
+    def test_deliver_needs_room_and_the_right_level(self):
+        offer = self.offer("deliver", "mosul")
+        self.player["trade_inventory"]["Dates"] = 8
+        self.assertIn("You need room", self.act("TakeContract", offer["offer_id"]))
+        self.player["trade_inventory"]["Dates"] = 0
+        self.player["city"] = "damascus"
+        offer = self.offer("deliver", "mosul")
+        self.assertIn("needs level 3", self.act("TakeContract", offer["offer_id"]))
+        self.player["level"] = 3
+        self.assertIsNone(missing_to_take(self.player, offer))
+
+    def test_at_most_three_and_each_only_once(self):
+        self.player["caravan"]["camels"] = 20
+        first = self.take("supply")
+        self.assertIn("already taken", self.act("TakeContract", first["offer_id"]))
+        while len(open_contracts("a")) < MAX_CONTRACTS:
+            self.now += 3600
+            self.take("supply")
+        self.now += 3600
+        self.assertIn("already have 3",
+                      self.act("TakeContract", self.offer("supply")["offer_id"]))
+        self.act("GiveUp", first["offer_id"])
+        self.assertIn("no longer", self.act("TakeContract", "baghdad-1-0"))
+
+    def test_an_offer_can_still_be_taken_just_after_the_hour(self):
+        offer = self.offer("supply")
+        self.now += 3600
+        self.assertIn("You agree", self.act("TakeContract", offer["offer_id"]))
+        late = self.offer("supply")
+        self.now += 7200
+        self.assertIn("no longer", self.act("TakeContract", late["offer_id"]))
+
+    def test_supply(self):
+        offer = self.take("supply")
+        good, quantity = offer["good"], offer["quantity"]
+        self.assertEqual(
+            offer["reward"], round(CITIES["baghdad"][good]["sell"] * 1.25 * quantity))
+        self.assertIn("You need", self.act("HandOver", offer["offer_id"]))
+        self.player["caravan"] = {"camels": 2, "cargo": {good: quantity + 1}}
+        self.act("HandOver", offer["offer_id"])
+        self.assertEqual(self.player["gold"], 100 + offer["reward"])
+        self.assertEqual(goods_owned(self.player, good), 1)
+        self.assertEqual(get_rep("a", "baghdad"), 2)
+        self.assertEqual(get_pressure("baghdad", good), 0)
+        self.assertIn("no such contract", self.act("HandOver", offer["offer_id"]))
+
+    def test_supply_is_paid_in_its_own_city(self):
+        offer = self.take("supply")
+        self.player["city"] = "mosul"
+        self.assertIn("wanted in Baghdad", self.act("HandOver", offer["offer_id"]))
+
+    def test_supply_never_pays_less_than_the_souq(self):
+        for bonus in (0, 0.15, 0.30):
+            with patch("src.utils.get_trade_bonus", return_value=bonus):
+                execute("DELETE FROM contracts")
+                offer = self.take("supply")
+                self.player["trade_inventory"] = {offer["good"]: offer["quantity"]}
+                self.player["gold"] = 0
+                souq = trade_total("baghdad", offer["good"],
+                                   get_market(self.player)[offer["good"]]["sell"],
+                                   -offer["quantity"])
+                self.act("HandOver", offer["offer_id"])
+                self.assertGreaterEqual(self.player["gold"], souq)
+                self.assertGreaterEqual(self.player["gold"], offer["reward"])
+                self.now += 3600
+
+    def test_no_real_money_in_supplying_goods_bought_on_the_spot(self):
+        for city in MAP:
+            for hour in range(100):
+                for offer in board(city, hour):
+                    if offer["kind"] != "supply":
+                        continue
+                    normal = CITIES[city][offer["good"]]["buy"]
+                    for bonus in (0, 0.15, 0.30):
+                        price = max(2, round(normal * (1 - bonus)))
+                        cost = price * 0.9 * offer["quantity"]  # at its very lowest
+                        self.assertLess(offer["reward"] - cost, 10)
+
+    def test_running_out_costs_standing_only(self):
+        self.take("deliver", "mosul")
+        self.player["trade_inventory"]["Dates"] = 1
+        self.now += 5 * DAY - 1
+        self.act("Rest")
+        self.assertEqual(get_rep("a", "baghdad"), 0)
+        self.now += 1
+        message = self.act("Rest")
+        self.assertIn("A contract ran out", message)
+        self.assertIn("standing in Baghdad falls to -2", message)
+        self.assertEqual(self.player["gold"], 100)
+        self.assertEqual(goods_owned(self.player, "Dates"), 1)
+        self.assertEqual(pack_free_space(self.player), 9)
+        self.assertNotIn("ran out", self.act("Rest"))
+        self.assertEqual(get_rep("a", "baghdad"), -2)
+
+    def test_too_late_on_arrival_does_not_pay(self):
+        self.take("deliver", "mosul")
+        self.now += 5 * DAY
+        self.walk_to("mosul")
+        self.assertEqual((self.player["gold"], get_rep("a", "mosul")), (100, 0))
+
+    def test_giving_up_works_on_the_road(self):
+        offer = self.take("deliver", "mosul")
+        _, self.player = handle_action("Travel", self.player, destination="mosul")
+        self.assertIn("You give up", self.act("GiveUp", offer["offer_id"]))
+        self.assertEqual(self.player["gold"], 100)
+        self.assertEqual(get_rep("a", "baghdad"), -2)
+        self.assertIn("no such contract", self.act("GiveUp", offer["offer_id"]))
+
+    def test_deleting_a_character_clears_their_contracts(self):
+        self.take("supply")
+        delete_save("a")
+        self.assertEqual(open_contracts("a"), [])
+
+
+class BountyTests(ContractTest):
+    def setUp(self):
+        super().setUp()
+        put_bandit()
+
+    def bounties(self, city):
+        return [o for o in board(city) if o["kind"] == "bounty"]
+
+    def test_both_ends_offer_the_same_bounty(self):
+        (here,), (there,) = self.bounties("baghdad"), self.bounties("mosul")
+        self.assertEqual(here["offer_id"], there["offer_id"])
+        self.assertEqual(here["reward"], 120)  # 60 + 30 * danger 2
+        self.assertEqual(self.bounties("aleppo"), [])
+        self.act("TakeContract", here["offer_id"])
+        self.player["city"] = "mosul"
+        self.assertIn("already taken", self.act("TakeContract", here["offer_id"]))
+
+    def test_the_board_never_grows_past_four(self):
+        execute("DELETE FROM bandits")
+        for road in ("aleppo-mosul", "baghdad-mosul", "damascus-mosul"):
+            execute("INSERT INTO bandits (name, road_id, trait, appeared_at) "
+                    "VALUES (?, ?, 'Tough', 0)", (road, road))
+        self.assertEqual(len(self.bounties("mosul")), 2)
+        self.assertEqual(len(board("mosul")), 4)
+
+    def test_beating_him_pays(self):
+        self.take("bounty")
+        self.on_tigris(self.player)
+        message, player = self.meet(self.player, won=True)
+        self.assertIn("Contract done: beat Zahir the Grey on the Tigris road.", message["text"])
+        self.assertEqual(player["gold"], 220)
+        # +2 for the contract and +1 for any road fight, at both ends
+        self.assertEqual([get_rep("a", c) for c in ("baghdad", "mosul")], [3, 3])
+        self.assertEqual(len(recent_events("baghdad")), 1)
+        self.assertEqual(open_contracts("a"), [])
+
+    def test_no_contract_no_bounty(self):
+        _, player = self.meet(self.on_tigris(), won=True)
+        self.assertEqual(player["gold"], 100)
+
+    def test_someone_else_beating_him_costs_nothing(self):
+        self.take("bounty")
+        self.meet(self.on_tigris(create_new_player("b", "Sara")), won=True)
+        self.now += 30 * DAY  # even when the player only comes back much later
+        message = self.act("Rest")
+        self.assertIn("Someone else has beaten Zahir the Grey", message)
+        self.assertEqual((get_rep("a", "baghdad"), open_contracts("a")), (0, []))
+
+    def test_a_bounty_runs_out_after_a_week(self):
+        self.take("bounty")
+        self.now += 7 * DAY
+        self.assertIn("A contract ran out", self.act("Rest"))
+        self.assertEqual(get_rep("a", "baghdad"), -2)
+
+    def test_a_bounty_on_a_closed_road_needs_the_level(self):
+        put_bandit(road="damascus-mosul")
+        self.player["city"] = "damascus"
+        (offer,) = self.bounties("damascus")
+        self.assertIn("needs level 3", self.act("TakeContract", offer["offer_id"]))
+
+
 class LevelTests(GameTest):
     def test_levels_unlock_camels_escorts_and_desert_track(self):
         player = new_player()
@@ -1515,6 +2054,69 @@ class StartScreenTests(WebTest):
         for text in ("Level 6, Mosul", "Level 2, Aleppo", "Last played: never"):
             self.assertIn(text, html)
         self.assertEqual(html.count("1970"), 2)
+
+    def post(self, action, item_name=""):
+        return self.client.post("/action", data={
+            "action": action, "item_name": item_name, "return_to": "world"})
+
+    def test_notice_board_and_contracts_on_the_page(self):
+        self.change(lambda player: put_bandit())
+        html = self.page("/")
+        self.assertEqual(html.count('value="TakeContract"') + html.count("<em>You need room"), 4)
+        self.assertIn("Beat Zahir the Grey on the Tigris road: 6 dinars, 7 days.", html)
+        with transaction(self.database):
+            offers = board("baghdad")
+        for offer in (offers[0], offers[1], offers[-1]):  # deliver, supply, bounty
+            self.post("TakeContract", offer["offer_id"])
+        html = self.page("/")
+        self.assertIn("Your contracts 3/3", html)
+        self.assertIn("You already have 3 contracts.", html)
+        self.assertIn("Sealed goods", html)
+        self.assertNotIn('value="HandOver"', html)
+        self.change(lambda player: player["caravan"].update(
+            camels=2, cargo={offers[1]["good"]: offers[1]["quantity"]}))
+        self.assertIn('value="HandOver"', self.page("/"))
+        self.post("HandOver", offers[1]["offer_id"])
+        self.assertIn("Contract done: bring", self.page("/"))
+        self.page("/caravan")
+
+    def test_an_ended_contract_is_told_when_the_page_opens(self):
+        with transaction(self.database):
+            offer = board("baghdad")[1]
+        self.post("TakeContract", offer["offer_id"])
+        self.page("/")
+        self.change(lambda player: execute("UPDATE contracts SET deadline = 1"))
+        self.assertIn("A contract ran out", self.page("/market"))
+        self.assertNotIn("A contract ran out", self.page("/"))
+
+    def test_bandits_hunting_and_stolen_goods_on_the_page(self):
+        self.change(lambda player: (put_bandit(), at_inn_site(player)))
+        html = self.page("/")
+        self.assertIn("Zahir the Grey, Tough (40% more health):", html)
+        self.assertEqual(html.count('class="bandit-icon"'), 1)
+        self.assertIn("Hunt Zahir the Grey (Tough)", html)
+        self.post("Hunt")
+        html = self.page("/")
+        self.assertIn("<h3>Zahir the Grey on the road!</h3>", html)
+        self.assertNotIn('value="Hunt"', html)
+
+        def robbed(player):
+            player["travel"].update(encounter=None)
+            bandit = bandit_on("baghdad-mosul")
+            execute("INSERT INTO stolen_goods VALUES (?, ?, 'Silk', 4)",
+                    (bandit["id"], player["id"]))
+            execute("INSERT INTO waiting_goods VALUES ('baghdad', ?, 'Dates', 2)",
+                    (player["id"],))
+
+        self.change(robbed)
+        html = self.page("/")
+        self.assertIn("Zahir the Grey has your 4 Silk", html)
+        self.assertIn("Waiting for you in Baghdad: 2 Dates", html)
+        self.assertNotIn('value="PickUp"', html)
+        self.change(lambda player: player["travel"].update(active=False))
+        self.assertIn('value="PickUp"', self.page("/"))
+        self.post("PickUp")
+        self.assertNotIn('value="PickUp"', self.page("/"))
 
     def test_buy_max_is_on_both_souqs(self):
         for path in ("/", "/market"):

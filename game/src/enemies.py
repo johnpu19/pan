@@ -13,6 +13,7 @@ class Enemy:
         xp=10,
     ):
         self.name = name
+        self.kind = name  # decides the loot, also when a bandit has his own name
         self.max_health = max_health
         self.health = max_health
         self.damage_min = damage_min
@@ -125,6 +126,21 @@ ENEMY_GENERATORS = {
 
 def with_article(enemy_name):
     return ("an " if enemy_name[0] in "AEIOU" else "a ") + enemy_name
+
+
+def a_foe(name):
+    """"a Desert Bandit", but just "Zahir the Grey" for someone with a name."""
+    return with_article(name) if name in ENEMY_GENERATORS else name
+
+
+def the_foe(name):
+    """"the Desert Bandit", but just "Zahir the Grey"."""
+    return f"the {name}" if name in ENEMY_GENERATORS else name
+
+
+def foe_first(name):
+    """the_foe for the start of a sentence."""
+    return f"The {name}" if name in ENEMY_GENERATORS else name
 
 
 # The ghul is only met on the road.

@@ -80,10 +80,11 @@ def change_danger_offset(road, delta):
     return True
 
 
-def road_fight_result(player, enemy_text, won):
+def road_fight_result(player, enemy_text, won, tell=True):
     """Make the road safer after a win, more dangerous after a robbery.
 
-    When the road really changes, both end cities hear about it.
+    When the road really changes, both end cities hear about it, unless tell is
+    False because they already have better news.
     """
     travel = player["travel"]
     road = road_id(travel["from"], travel["to"])
@@ -101,7 +102,7 @@ def road_fight_result(player, enemy_text, won):
         )
         line = f"The {route} is more dangerous now."
 
-    for city_id in (travel["from"], travel["to"]):
+    for city_id in (travel["from"], travel["to"]) if tell else ():
         record_event(
             "road",
             news,

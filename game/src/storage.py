@@ -46,6 +46,48 @@ SCHEMA = (
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (city_id, good)
     )""",
+    # Shared by all players, see bandits.py. beaten_at is NULL while at large.
+    """CREATE TABLE IF NOT EXISTS bandits (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT NOT NULL,
+        road_id     TEXT NOT NULL,
+        trait       TEXT NOT NULL,
+        appeared_at INTEGER NOT NULL,
+        beaten_at   INTEGER
+    )""",
+    # Players' goods held by a bandit, and goods waiting in a city, see stolen.py.
+    """CREATE TABLE IF NOT EXISTS stolen_goods (
+        bandit_id INTEGER NOT NULL,
+        player_id TEXT NOT NULL,
+        good      TEXT NOT NULL,
+        quantity  INTEGER NOT NULL,
+        PRIMARY KEY (bandit_id, player_id, good)
+    )""",
+    """CREATE TABLE IF NOT EXISTS waiting_goods (
+        city_id   TEXT NOT NULL,
+        player_id TEXT NOT NULL,
+        good      TEXT NOT NULL,
+        quantity  INTEGER NOT NULL,
+        PRIMARY KEY (city_id, player_id, good)
+    )""",
+    # Accepted contracts only, see contracts.py. city_id gave the contract.
+    """CREATE TABLE IF NOT EXISTS contracts (
+        player_id   TEXT NOT NULL,
+        offer_id    TEXT NOT NULL,
+        kind        TEXT NOT NULL,
+        city_id     TEXT NOT NULL,
+        to_city     TEXT,
+        good        TEXT,
+        quantity    INTEGER NOT NULL,
+        bandit_id   INTEGER,
+        bandit      TEXT,
+        reward      INTEGER NOT NULL,
+        days        INTEGER NOT NULL,
+        accepted_at INTEGER NOT NULL,
+        deadline    INTEGER NOT NULL,
+        status      TEXT NOT NULL,
+        PRIMARY KEY (player_id, offer_id)
+    )""",
     # One inn per player, see caravanserai.py. Income is paid up to income_at.
     """CREATE TABLE IF NOT EXISTS caravanserais (
         player_id     TEXT PRIMARY KEY,
@@ -144,7 +186,10 @@ def clear_message(save_id):
 
 
 def delete_save(save_id):
-    """Removes the player, their standing and inn. Their events stay as history."""
+    """Removes the player and all they own. Their events stay as history."""
+    execute("DELETE FROM contracts WHERE player_id = ?", (save_id,))
+    execute("DELETE FROM stolen_goods WHERE player_id = ?", (save_id,))
+    execute("DELETE FROM waiting_goods WHERE player_id = ?", (save_id,))
     execute("DELETE FROM caravanserai_rooms WHERE player_id = ?", (save_id,))
     execute("DELETE FROM caravanserais WHERE player_id = ?", (save_id,))
     execute("DELETE FROM reputation WHERE player_id = ?", (save_id,))

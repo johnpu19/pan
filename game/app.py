@@ -16,6 +16,7 @@ from src.actions import (
     rest_cost,
     training_cost,
 )
+from src.bandits import living_bandits
 from src.caravan import (
     CAMEL_BUY_PRICE,
     CAMEL_SELL_PRICE,
@@ -24,10 +25,21 @@ from src.caravan import (
     caravan_capacity,
     caravan_cargo_total,
     caravan_free_space,
+    describe_goods,
     pack_free_space,
     pack_total,
+    sealed_in_pack,
+    sealed_on_camels,
 )
-from src.caravanserai import inn_panel, inns_on_map
+from src.caravanserai import inn_panel, inns_on_map, road_name
+from src.contracts import (
+    FAIL_STANDING,
+    MAX_CONTRACTS,
+    my_contracts,
+    notice_board,
+    settle,
+    with_lines,
+)
 from src.data import SPECIALTIES
 from src.encounters import flee_chance
 from src.enemies import CITY_ENEMIES
@@ -46,6 +58,7 @@ from src.player import (
 from src.prices import MAX_PERCENT, RECOVERY_PERCENT_PER_DAY
 from src.roads import all_road_dangers
 from src.rooms import player_title
+from src.stolen import stolen_from, waiting_goods
 from src.storage import (
     clear_message,
     data_folder,
@@ -138,6 +151,7 @@ def render_page(page, **extra):
         return redirect(url_for("start"))
 
     player, message = save
+    message = with_lines(message, settle(player))
     if message:
         clear_message(session["save_id"])
 
@@ -165,10 +179,11 @@ def render_page(page, **extra):
         xp_needed=xp_needed(player["level"]),
         MAX_LEVEL=MAX_LEVEL,
         flee_chance=flee_chance(player),
-        pack_total=pack_total(player),
+        pack_total=pack_total(player) + sealed_in_pack(player),
+        sealed=(sealed_in_pack(player), sealed_on_camels(player)),
         PACK_CAPACITY=PACK_CAPACITY,
         caravan_capacity=caravan_capacity(player),
-        caravan_cargo_total=caravan_cargo_total(player),
+        caravan_cargo_total=caravan_cargo_total(player) + sealed_on_camels(player),
         max_camels=max_camels(player),
         **{name: make(player) for name, make in extra.items()},
     )
@@ -257,6 +272,22 @@ def character():
     return render_page("character", loot=loot)
 
 
+def waiting_here(player):
+    """Goods waiting in the city the player is in, as text."""
+    if player["travel"]["active"]:
+        return ""
+    return describe_goods(waiting_goods(player["id"]).get(player["city"], {}))
+
+
+def waiting_elsewhere(player):
+    here = None if player["travel"]["active"] else player["city"]
+    return [
+        (MAP[city_id]["name"], describe_goods(goods))
+        for city_id, goods in waiting_goods(player["id"]).items()
+        if city_id != here
+    ]
+
+
 @app.route("/")
 @app.route("/world")
 def world():
@@ -272,6 +303,24 @@ def world():
         enemies=lambda player: CITY_ENEMIES,
         inns=lambda player: inns_on_map(player["id"]),
         inn_panel=inn_panel,
+        bandits=lambda player: {b["road_id"]: b for b in living_bandits()},
+        road_name=lambda player: road_name,
+        notice_board=lambda player: (
+            [] if player["travel"]["active"] else notice_board(player)
+        ),
+        my_contracts=my_contracts,
+        MAX_CONTRACTS=lambda player: MAX_CONTRACTS,
+        FAIL_COST=lambda player: -FAIL_STANDING,
+        waiting_here=waiting_here,
+        waiting_elsewhere=waiting_elsewhere,
+        stolen=lambda player: [
+            {
+                "bandit": entry["bandit"],
+                "road": road_name(entry["road_id"]),
+                "goods": describe_goods(entry["goods"]),
+            }
+            for entry in stolen_from(player["id"])
+        ],
     )
 
 

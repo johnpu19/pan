@@ -1,0 +1,57 @@
+{# Shown on the map page at the halfway point of a road. #}
+{% macro goods_form(action, label, goods) %}
+<form method="post" action="{{ url_for('action') }}" class="inline-buttons">
+    <input type="hidden" name="return_to" value="world">
+    <select name="item_name" aria-label="{{ label }} which good">
+        {% for good, quantity in goods.items() %}
+            <option value="{{ good }}"{% if good == last_form.get("item_name") %} selected{% endif %}>{{ good }} ({{ quantity }})</option>
+        {% endfor %}
+    </select>
+    <input type="number" name="quantity" value="1" min="1" style="width:50px" aria-label="Quantity">
+    <button type="submit" name="action" value="{{ action }}">{{ label }}</button>
+</form>
+{% endmacro %}
+
+{% if inn_panel.mine %}
+    <h3>Your caravanserai</h3>
+    <p>Earns {{ inn_panel.income | money }} a day at today's danger, for up to
+        {{ inn_panel.max_income_days }} days. You are paid when you arrive.</p>
+
+    <form method="post" action="{{ url_for('action') }}">
+        <input type="hidden" name="return_to" value="world">
+        {% if inn_panel.rested %}
+            <p>You have rested here on this journey.</p>
+        {% else %}
+            <button type="submit" name="action" value="InnRest">Rest (free, half health)</button>
+        {% endif %}
+        <button type="submit" name="action" value="HireGuards">Pay guards ({{ inn_panel.guard_cost | money }}, {{ inn_panel.guard_term }} days)</button>
+    </form>
+    <p>{% if inn_panel.guard_days %}Guarded for {{ inn_panel.guard_days }} more day{{ "s" if inn_panel.guard_days != 1 }}.
+        {% else %}No guards.{% endif %} Guards make this road safer for everyone who sets out on it.</p>
+
+    <h4>Storage {{ inn_panel.stored }}/{{ inn_panel.capacity }}</h4>
+    {% if inn_panel.carried %}{{ goods_form("InnStore", "Store", inn_panel.carried) }}{% endif %}
+    {% if inn_panel.storage %}{{ goods_form("InnTake", "Take", inn_panel.storage) }}
+    {% else %}
+        <p>Empty. Goods kept here are safe from robbers.</p>
+        <form method="post" action="{{ url_for('action') }}"
+            onsubmit="return confirm('Close your caravanserai?')">
+            <input type="hidden" name="return_to" value="world">
+            <button type="submit" name="action" value="CloseInn">Close it (get {{ inn_panel.refund | money }} back)</button>
+        </form>
+    {% endif %}
+{% else %}
+    <h3>Halfway point</h3>
+    {% if inn_panel.elsewhere %}
+        <p>Your own caravanserai is on the {{ inn_panel.elsewhere }}.</p>
+    {% elif inn_panel.missing %}
+        <p>You could build a caravanserai here: a free rest, safe storage and some income.</p>
+        <p>You still need {{ inn_panel.missing | join(", ") }}.</p>
+    {% else %}
+        <p>A caravanserai here gives you a free rest, safe storage and some income.</p>
+        <form method="post" action="{{ url_for('action') }}">
+            <input type="hidden" name="return_to" value="world">
+            <button type="submit" name="action" value="BuildInn">Build a caravanserai ({{ inn_panel.build_cost | money }})</button>
+        </form>
+    {% endif %}
+{% endif %}

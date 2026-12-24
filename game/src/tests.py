@@ -1006,6 +1006,46 @@ class PageTests(unittest.TestCase):
         for path in ("/", "/market", "/caravan", "/character"):
             self.assertIn('sessionStorage.setItem("scroll"', self.page(path))
 
+    def test_inn_panel_and_map_icon(self):
+        self.change(lambda player: at_inn_site(player).update(level=1))
+        html = self.page("/")
+        self.assertIn("You still need level 3, Known standing (15)", html)
+        self.assertNotIn('value="BuildInn"', html)
+        self.assertNotIn('class="inn-icon"', html)
+
+        self.change(lambda player: (at_inn_site(player),
+                                    change_rep(player["id"], "mosul", 15)))
+        self.assertIn('value="BuildInn"', self.page("/"))
+        response = self.client.post(
+            "/action", data={"action": "BuildInn", "return_to": "world"})
+        self.assertEqual(response.headers["Location"], "/world")
+        html = self.page("/")
+        self.assertIn("<title>Your caravanserai</title>", html)
+        for action in ("InnRest", "HireGuards", "CloseInn"):
+            self.assertIn(f'value="{action}"', html)
+
+        self.change(lambda player: player["trade_inventory"].update(Silk=5))
+        self.client.post("/action", data={
+            "action": "InnStore", "item_name": "Silk", "quantity": "3", "return_to": "world"})
+        html = self.page("/")
+        self.assertIn("Storage 3/30", html)
+        self.assertIn('value="InnTake"', html)
+        self.assertNotIn('value="CloseInn"', html)
+
+        # Back in the city: no panel, but the icon stays on the map.
+        self.change(lambda player: player["travel"].update(active=False))
+        html = self.page("/")
+        self.assertNotIn('value="InnRest"', html)
+        self.assertIn("<title>Your caravanserai</title>", html)
+
+        # Another player sees the inn too, but not as their own.
+        self.client.get("/reset")
+        self.page("/")
+        with transaction(self.database):
+            execute("INSERT INTO caravanserais (player_id, road_id, built_at, income_at) "
+                    "VALUES ('b', 'aleppo-mosul', 0, 0)")
+        self.assertIn("<title>A caravanserai</title>", self.page("/"))
+
     def test_reset_lands_on_the_map(self):
         self.assertEqual(self.client.get("/reset").headers["Location"], "/world")
 

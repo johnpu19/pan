@@ -14,6 +14,7 @@ from .caravan import (
     pack_free_space,
     remove_goods,
 )
+from .data import GOODS
 from .map import MAP
 from .money import format_money
 from .roads import effective_danger
@@ -69,6 +70,58 @@ def inn_here(player):
         return None
     inn = get_inn(player["id"])
     return inn if inn and inn["road_id"] == _current_road(player) else None
+
+
+def inns_on_map(player_id):
+    """{road_id: {"count", "mine", "guarded"}} for every road with an inn."""
+    rows = execute(
+        "SELECT road_id, COUNT(*), "
+        "MAX(CASE WHEN player_id = ? THEN 1 ELSE 0 END), MAX(guarded_until) "
+        "FROM caravanserais GROUP BY road_id",
+        (player_id,),
+    ).fetchall()
+    now = int(time.time())
+    return {
+        road: {"count": count, "mine": bool(mine), "guarded": guarded_until > now}
+        for road, count, mine, guarded_until in rows
+    }
+
+
+def inn_panel(player):
+    """What the map page shows at a halfway point, or None anywhere else."""
+    if not at_halfway(player) or player["travel"]["encounter"]:
+        return None
+
+    inn = get_inn(player["id"])
+    panel = {
+        "build_cost": BUILD_COST,
+        "mine": inn_here(player) is not None,
+        "elsewhere": None,
+        "missing": [],
+    }
+    if inn is None:
+        panel["missing"] = missing_to_build(player)
+    elif not panel["mine"]:
+        panel["elsewhere"] = road_name(inn["road_id"])
+    else:
+        panel.update(
+            storage=inn["storage"],
+            stored=storage_total(inn),
+            capacity=STORAGE_CAPACITY,
+            carried={
+                good: goods_owned(player, good)
+                for good in GOODS
+                if goods_owned(player, good)
+            },
+            income=income_per_day(player),
+            max_income_days=MAX_INCOME_DAYS,
+            rested=player["travel"]["inn_rested"],
+            guard_days=guard_days_left(inn["guarded_until"]),
+            guard_cost=GUARD_COST,
+            guard_term=GUARD_DAYS,
+            refund=CLOSE_REFUND,
+        )
+    return panel
 
 
 def storage_total(inn):

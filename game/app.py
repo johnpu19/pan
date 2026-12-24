@@ -24,6 +24,7 @@ from src.caravan import (
     pack_free_space,
     pack_total,
 )
+from src.caravanserai import inn_panel, inns_on_map
 from src.data import SPECIALTIES
 from src.encounters import flee_chance
 from src.enemies import CITY_ENEMIES
@@ -173,6 +174,8 @@ def world():
         healer_cost=healer_cost,
         road_dangers=lambda player: all_road_dangers(),
         enemies=lambda player: CITY_ENEMIES,
+        inns=lambda player: inns_on_map(player["id"]),
+        inn_panel=inn_panel,
     )
 
 

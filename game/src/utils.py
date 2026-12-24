@@ -1,5 +1,6 @@
-from .data import CITIES, price_trend
+from .data import CITIES
 from .items import get_template
+from .prices import percent_from_normal, price_factor, price_trend
 from .stats import merge_stats, derive_stats_from_base
 from .world import get_rep
 
@@ -50,19 +51,32 @@ def get_trade_bonus(player):
     return min(intellect_bonus + standing_bonus + trade_xp_bonus, MAX_TRADE_BONUS)
 
 
-def get_market(player):
-    """Prices this player gets in their current city."""
+def normal_prices(player):
+    """This player's prices here before trade has pushed them up or down."""
     bonus = get_trade_bonus(player)
-    market = {}
+    prices = {}
 
     for good, base in CITIES[player["city"]].items():
         buy = max(2, round(base["buy"] * (1 - bonus)))
         sell = max(1, round(base["sell"] * (1 + bonus)))
         # SELL_FACTOR keeps these apart; the min() only guards against rounding.
+        prices[good] = {"buy": buy, "sell": min(sell, buy - 1)}
+
+    return prices
+
+
+def get_market(player):
+    """Prices this player gets for one unit in their current city today."""
+    city = player["city"]
+    market = {}
+
+    for good, normal in normal_prices(player).items():
+        factor = price_factor(city, good)
         market[good] = {
-            "buy": buy,
-            "sell": min(sell, buy - 1),
-            "trend": price_trend(player["city"], good),
+            "buy": round(normal["buy"] * factor),
+            "sell": round(normal["sell"] * factor),
+            "percent": percent_from_normal(city, good),
+            "trend": price_trend(city, good),
         }
 
     return market

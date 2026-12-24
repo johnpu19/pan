@@ -28,8 +28,9 @@ from .levels import add_xp
 from .map import MAP
 from .money import format_money
 from .player import normalize_player
+from .prices import move_price, percent_from_normal, trade_total
 from .travel import continue_travel, start_travel
-from .utils import compute_total_stats, get_market
+from .utils import compute_total_stats, normal_prices
 from .world import earn_rep, event_place, record_event
 
 TRAINABLE_SKILLS = ["strength", "agility", "vitality", "intellect"]
@@ -98,17 +99,37 @@ def record_trade(player, action, item_name, quantity, total_price):
     )
 
 
+def each(total_price, quantity):
+    about = "about " if total_price % quantity else ""
+    return f"{about}{format_money(round(total_price / quantity))} each"
+
+
+def push_price(player, item_name, change):
+    """Move the local price and say so when it is no longer normal."""
+    city = player["city"]
+    before = percent_from_normal(city, item_name)
+    move_price(city, item_name, change)
+    after = percent_from_normal(city, item_name)
+    if after == before:
+        return ""
+    if after == 0:
+        return f" {item_name} is back at its normal price here."
+    side = "above" if after > 0 else "below"
+    return f" {item_name} is now {abs(after)}% {side} its normal price here."
+
+
 def buy_goods(player, item_name, quantity):
-    market = get_market(player)
-    if item_name not in market:
+    prices = normal_prices(player)
+    if item_name not in prices:
         return "Invalid item to buy."
 
     space = pack_free_space(player) + caravan_free_space(player)
     if quantity > space:
         return f"You only have room for {space} more unit(s). Camels carry more."
 
-    unit_price = market[item_name]["buy"]
-    total_price = unit_price * quantity
+    total_price = trade_total(
+        player["city"], item_name, prices[item_name]["buy"], quantity
+    )
     if player["gold"] < total_price:
         return f"You need {format_money(total_price)} to buy that."
 
@@ -119,21 +140,23 @@ def buy_goods(player, item_name, quantity):
 
     lines = [
         f"Bought {quantity} {item_name} for {format_money(total_price)} "
-        f"({format_money(unit_price)} each)."
+        f"({each(total_price, quantity)})."
     ]
+    lines[0] += push_price(player, item_name, quantity)
     return "\n".join(lines + earn_trade_rep(player, quantity))
 
 
 def sell_goods(player, item_name, quantity):
-    market = get_market(player)
-    if item_name not in market:
+    prices = normal_prices(player)
+    if item_name not in prices:
         return "Invalid item to sell here."
 
     if goods_owned(player, item_name) < quantity:
         return "You don't have enough items to sell."
 
-    unit_price = market[item_name]["sell"]
-    total_price = unit_price * quantity
+    total_price = trade_total(
+        player["city"], item_name, prices[item_name]["sell"], -quantity
+    )
 
     remove_goods(player, item_name, quantity)
     player["gold"] += total_price
@@ -142,8 +165,9 @@ def sell_goods(player, item_name, quantity):
 
     lines = [
         f"Sold {quantity} {item_name} for {format_money(total_price)} "
-        f"({format_money(unit_price)} each)."
+        f"({each(total_price, quantity)})."
     ]
+    lines[0] += push_price(player, item_name, -quantity)
     if item_name in SPECIALTIES[player["city"]]["wants"]:
         lines += add_xp(player, quantity)
 
@@ -153,7 +177,7 @@ def sell_goods(player, item_name, quantity):
 def sell_all_goods(player):
     """Sell every good in the pack and on the camels, one trade per good."""
     lines = []
-    for item_name in get_market(player):
+    for item_name in normal_prices(player):
         quantity = goods_owned(player, item_name)
         if quantity:
             lines.append(sell_goods(player, item_name, quantity))

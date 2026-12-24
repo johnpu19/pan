@@ -10,11 +10,12 @@ from .actions import handle_action
 from .caravanserai import at_halfway, get_inn
 from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
-from .data import CITIES, SPECIALTIES, price_trend
+from .data import CITIES, SPECIALTIES
 from .items import create_item_instance
 from .levels import add_xp
 from .map import MAP
 from .money import format_money
+from .prices import get_pressure, move_price, percent_from_normal, price_trend
 from .player import create_new_player, load_player, normalize_player
 from .storage import delete_save, execute, load_save, transaction, write_save
 from .utils import compute_total_stats, get_market, get_trade_bonus
@@ -232,7 +233,8 @@ class EconomyTests(GameTest):
         message, player = handle_action("SellAll", player)
         self.assertEqual(sum(player["trade_inventory"].values()), 0)
         self.assertEqual(player["caravan"]["cargo"], {})
-        self.assertEqual(player["gold"], 100 + 1 * 4 + 6 * 15 + 5 * 2)
+        # Six Silk at 15 would be 90, but selling them lowers the price a little.
+        self.assertEqual(player["gold"], 100 + 1 * 4 + 89 + 5 * 2)
         self.assertEqual(len(message.split("\n")), 3)
         self.assertEqual(
             [e["summary"] for e in recent_events("baghdad")],
@@ -457,6 +459,110 @@ class RoadMemoryTests(GameTest):
 def quiet_road():
     """No travel events."""
     return patch("src.travel.roll_travel_event", return_value=None)
+
+
+class PriceTests(GameTest):
+    DAY = 24 * 60 * 60
+
+    def setUp(self):
+        super().setUp()
+        self.now = 1_000_000
+        clock = patch("time.time", side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.player = new_player()
+        self.player.update(gold=100_000)
+        self.player["caravan"]["camels"] = 100
+
+    def trade(self, action, good="Silk", quantity=1):
+        """Returns the money gained (or spent, as a negative number)."""
+        before = self.player["gold"]
+        _, self.player = handle_action(action, self.player, good, quantity)
+        return self.player["gold"] - before
+
+    def test_trade_moves_the_price_for_everyone_here_only(self):
+        self.trade("Buy", quantity=40)
+        self.assertEqual(percent_from_normal("baghdad", "Silk"), 10)
+        other = create_new_player("b", "Sara")
+        self.assertEqual(get_market(other)["Silk"]["percent"], 10)
+        self.assertEqual(percent_from_normal("mosul", "Silk"), 0)
+        self.assertEqual(percent_from_normal("baghdad", "Dates"), 0)
+        self.trade("Sell", quantity=40)
+        self.assertEqual(percent_from_normal("baghdad", "Silk"), 0)
+
+    def test_limits(self):
+        self.trade("Buy", quantity=500)
+        self.assertEqual(percent_from_normal("baghdad", "Silk"), 10)
+        self.trade("Sell", quantity=500)
+        self.assertEqual(percent_from_normal("baghdad", "Silk"), -10)
+
+    def test_recovery_from_both_sides(self):
+        for good, push in (("Silk", 40), ("Dates", -40)):
+            move_price("baghdad", good, push)
+        for percent in (10, 5, 0, 0):
+            self.assertEqual(percent_from_normal("baghdad", "Silk"), percent)
+            self.assertEqual(percent_from_normal("baghdad", "Dates"), -percent)
+            self.now += self.DAY
+
+    def test_big_trades_pay_the_average_price(self):
+        normal = get_market(self.player)["Silk"]["buy"]
+        self.assertEqual(-self.trade("Buy", quantity=40), round(normal * 40 * 1.05))
+        # At the limit every further unit costs 10% more.
+        expected = normal * 120 * 1.10
+        self.assertEqual(-self.trade("Buy", quantity=120), round(expected))
+
+    def test_a_refused_trade_moves_nothing(self):
+        self.player["gold"] = 0
+        self.trade("Buy", quantity=5)
+        self.trade("Sell", quantity=5)
+        self.assertEqual(get_pressure("baghdad", "Silk"), 0)
+
+    def test_no_profit_from_going_back_and_forth_in_one_city(self):
+        random.seed(3)
+        for good in SPECIALTIES["baghdad"]["makes"] + ["Silk", "Carpets"]:
+            for bonus in (0, 0.15, 0.30):
+                for start in (-40, 0, 40):
+                    with patch("src.utils.get_trade_bonus", return_value=bonus):
+                        for sizes in ((1, 120), (120, 1), (1, 1), (120, 120), (7, 31)):
+                            execute("DELETE FROM price_state")
+                            move_price("baghdad", good, start)
+                            self.player["gold"] = 100_000
+                            total = 0
+                            for action, size in zip(("Buy", "Sell"), sizes):
+                                left = 120
+                                while left:
+                                    step = min(size, left)
+                                    total += self.trade(action, good, step)
+                                    left -= step
+                            self.assertLess(total, 0, (good, bonus, start, sizes))
+
+    def test_a_flooded_market_still_leaves_every_road_paying(self):
+        """Someone dumped the best good at the destination just before you."""
+        for city, data in MAP.items():
+            for destination in data["connections"]:
+                for flooded in CITIES[destination]:
+                    execute("DELETE FROM price_state")
+                    move_price(destination, flooded, -40)
+                    profits = []
+                    for good in CITIES[city]:
+                        execute("DELETE FROM reputation")
+                        self.player = new_player()
+                        self.player.update(city=city, gold=1000)
+                        profit = self.trade("Buy", good, 10)
+                        self.player["city"] = destination
+                        profits.append(profit + self.trade("Sell", good, 10))
+                        move_price(city, good, -10)
+                        move_price(destination, good, 10)
+                    self.assertGreater(max(profits), 0, (city, destination, flooded))
+
+    def test_arrow_follows_todays_price(self):
+        self.assertEqual(price_trend("damascus", "Dates"), "average")
+        move_price("damascus", "Dates", -40)
+        self.assertEqual(price_trend("damascus", "Dates"), "low")
+
+    def test_the_message_tells_the_new_price(self):
+        message, _ = handle_action("Buy", self.player, "Silk", 40)
+        self.assertIn("Silk is now 10% above its normal price here.", message)
 
 
 class HalfwayTests(GameTest):
@@ -958,6 +1064,13 @@ class PageTests(unittest.TestCase):
                 player["inventory_ids"].append(item["instance_id"])
 
         self.change(give)
+
+    def test_moved_prices_are_shown_on_both_pages(self):
+        self.change(lambda player: move_price("baghdad", "Silk", -32))
+        for path in ("/", "/market"):
+            html = self.page(path)
+            self.assertEqual(html.count("8% below normal"), 1)
+            self.assertNotIn("above normal", html)
 
     def test_items_without_a_picture_get_an_emoji(self):
         self.give_items("iron_scimitar", "copper_ring", "leather_vest", "iron_helm")

@@ -36,6 +36,8 @@
             <p>Prices include your {{ (trade_bonus * 100) | round(1) }}% trade bonus.
                 Buy where goods are made and sell where they are in demand.
                 ▲ high and ▼ low compare this city's prices with the average of all four.</p>
+            <p>Selling a lot of one good pushes its price down here, and buying pushes it up, for
+                everyone. It returns to normal within {{ price_days }} days.</p>
             <p>Every {{ UNITS_PER_REP }} units in one trade raise your standing here by 1, up to
                 {{ MAX_TRADE_REP_PER_VISIT }} per visit
                 ({{ player.visit_trade_rep }}/{{ MAX_TRADE_REP_PER_VISIT }} this visit).</p>

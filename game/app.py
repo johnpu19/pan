@@ -1,6 +1,7 @@
 import os
 import uuid
 from functools import wraps
+from math import ceil
 
 from flask import Flask, render_template, request, session, redirect, url_for
 
@@ -33,6 +34,7 @@ from src.levels import ESCORT_LEVEL, MAX_LEVEL, max_camels, xp_needed
 from src.map import MAP
 from src.money import format_money
 from src.player import create_new_player, load_player
+from src.prices import MAX_PERCENT, RECOVERY_PERCENT_PER_DAY
 from src.roads import all_road_dangers
 from src.storage import (
     clear_message,
@@ -198,6 +200,7 @@ def market():
         events=lambda player: recent_events(player["city"]),
         market=get_market,
         enemies=lambda player: CITY_ENEMIES,
+        price_days=lambda player: ceil(MAX_PERCENT / RECOVERY_PERCENT_PER_DAY),
         UNITS_PER_REP=lambda player: UNITS_PER_REP,
         MAX_TRADE_REP_PER_VISIT=lambda player: MAX_TRADE_REP_PER_VISIT,
         rest_cost=rest_cost,

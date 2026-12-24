@@ -12,6 +12,7 @@ from .bandits import (
 )
 from .caravan import caravan_cargo_total, describe_goods, lose_cargo
 from .combat import fight, fight_scene
+from .contracts import bounty_done
 from .data import ALL_GOODS
 from .enemies import a_foe, foe_first, the_foe
 from .money import format_money
@@ -173,7 +174,10 @@ def resolve_encounter(player, action):
         _record(player, "fight", f"drove off {a_foe(enemy)}", enemy, won=True)
         if bandit_id:
             beat_bandit(player, bandit_id, enemy)
-        notes = return_stolen_goods(player, bandit_id) if bandit_id else []
+        notes = []
+        if bandit_id:
+            notes += bounty_done(player, bandit_id)
+            notes += return_stolen_goods(player, bandit_id)
         notes += road_fight_result(player, a_foe(enemy), won=True, tell=not bandit_id)
         for city_id in (travel["from"], travel["to"]):
             notes += earn_rep(player, city_id, 1)

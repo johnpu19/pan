@@ -8,6 +8,7 @@ same offer.
 import random
 import time
 
+from .bandits import is_at_large, living_bandits
 from .caravan import caravan_free_space, goods_owned, pack_free_space, remove_goods
 from .data import CITIES, GOODS, SPECIALTIES
 from .map import MAP
@@ -30,19 +31,29 @@ DELIVER_UNITS = (5, 10)
 DELIVER_PER_DAY = 8  # dirhams per day of road
 DELIVER_PER_DANGER = 5
 
+BOUNTY_DAYS = 7
+BOUNTY_BASE = 60
+BOUNTY_PER_DANGER = 30
+MAX_BOUNTIES = 2  # on one board
+
 SUPPLY_DAYS = 5
 SUPPLY_UNITS = (5, 15)
 SUPPLY_FACTOR = 1.25  # of the normal selling price
 
 COLUMNS = (
     "offer_id", "kind", "city_id", "to_city", "good", "quantity", "reward", "days",
+    "bandit_id", "bandit",
 )
 
 
-def _offer(offer_id, kind, city_id, days, reward, to_city=None, good=None, quantity=0):
+def _offer(
+    offer_id, kind, city_id, days, reward,
+    to_city=None, good=None, quantity=0, bandit_id=None, bandit=None,
+):
     return {
         "offer_id": offer_id, "kind": kind, "city_id": city_id, "to_city": to_city,
         "good": good, "quantity": quantity, "reward": reward, "days": days,
+        "bandit_id": bandit_id, "bandit": bandit,
     }
 
 
@@ -69,17 +80,41 @@ def _supply_offer(offer_id, city_id, dice):
     )
 
 
+def _bounty_offers(city_id):
+    """One for each bandit on a road from this city. Both ends offer the same one."""
+    offers = []
+    for bandit in living_bandits():
+        ends = bandit["road_id"].split("-")
+        if city_id not in ends:
+            continue
+        ends.remove(city_id)
+        danger = MAP[city_id]["connections"][ends[0]]["danger"]
+        offers.append(
+            _offer(
+                f"bounty-{bandit['id']}", "bounty", city_id, BOUNTY_DAYS,
+                BOUNTY_BASE + BOUNTY_PER_DANGER * danger,
+                to_city=ends[0], bandit_id=bandit["id"], bandit=bandit["name"],
+            )
+        )
+    return offers[:MAX_BOUNTIES]
+
+
 def board(city_id, hour=None):
-    """The offers in this city this hour. The same for every player."""
+    """The offers in this city this hour. The same for every player.
+
+    Bounties follow the bandits instead of the hour and take the last places.
+    """
     if hour is None:
         hour = int(time.time()) // BOARD_SECONDS
     dice = random.Random(f"{city_id}-{hour}")
     makers = [_deliver_offer, _supply_offer]
     makers += [dice.choice(makers) for _ in range(BOARD_SIZE - 2)]
-    return [
+    offers = [
         make(f"{city_id}-{hour}-{slot}", city_id, dice)
         for slot, make in enumerate(makers)
     ]
+    bounties = _bounty_offers(city_id)
+    return offers[: BOARD_SIZE - len(bounties)] + bounties
 
 
 def _find_offer(city_id, offer_id):
@@ -96,6 +131,9 @@ def describe(contract):
             f"carry {contract['quantity']} sealed {contract['good']} "
             f"to {MAP[contract['to_city']]['name']}"
         )
+    if contract["kind"] == "bounty":
+        route = MAP[contract["city_id"]]["connections"][contract["to_city"]]
+        return f"beat {contract['bandit']} on the {route['route_name']}"
     return (
         f"bring {contract['quantity']} {contract['good']} "
         f"to {MAP[contract['to_city']]['name']}"
@@ -174,6 +212,9 @@ def _complete(player, contract, reward, cities):
     lines = [f"Contract done: {describe(contract)}. You earn {format_money(reward)}."]
     for city_id in cities:
         lines += earn_rep(player, city_id, REWARD_STANDING)
+    if contract["kind"] == "bounty":
+        return lines  # beating the bandit is already in the news
+
     record_event(
         "contract",
         f"{player['name']} kept a contract in {MAP[cities[0]]['name']}.",
@@ -190,6 +231,16 @@ def deliver_here(player):
     for contract in open_contracts(player["id"]):
         if contract["kind"] == "deliver" and contract["to_city"] == player["city"]:
             lines += _complete(player, contract, contract["reward"], [player["city"]])
+    return lines
+
+
+def bounty_done(player, bandit_id):
+    """Pay the player who beat this bandit, if they had a contract for it."""
+    lines = []
+    for contract in open_contracts(player["id"]):
+        if contract["bandit_id"] == bandit_id:
+            ends = [contract["city_id"], contract["to_city"]]
+            lines += _complete(player, contract, contract["reward"], ends)
     return lines
 
 
@@ -237,13 +288,19 @@ def give_up(player, offer_id):
 
 
 def settle(player):
-    """Close contracts whose time ran out while nobody was looking. Returns lines."""
+    """Close contracts that ended while the player was away. Returns lines."""
     now = int(time.time())
-    return [
-        _fail(player, contract, "A contract ran out")
-        for contract in open_contracts(player["id"])
-        if contract["deadline"] <= now
-    ]
+    lines = []
+    for contract in open_contracts(player["id"]):
+        if contract["kind"] == "bounty" and not is_at_large(contract["bandit_id"]):
+            _close(player, contract, "closed")
+            lines.append(
+                f"Someone else has beaten {contract['bandit']}. "
+                "Your contract is closed at no cost."
+            )
+        elif contract["deadline"] <= now:
+            lines.append(_fail(player, contract, "A contract ran out"))
+    return lines
 
 
 def time_left(deadline):

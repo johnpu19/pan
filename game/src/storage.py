@@ -79,6 +79,8 @@ SCHEMA = (
         to_city     TEXT,
         good        TEXT,
         quantity    INTEGER NOT NULL,
+        bandit_id   INTEGER,
+        bandit      TEXT,
         reward      INTEGER NOT NULL,
         days        INTEGER NOT NULL,
         accepted_at INTEGER NOT NULL,

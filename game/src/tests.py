@@ -1479,12 +1479,12 @@ class ContractTests(ContractTest):
             for hour in range(200):
                 offers = board(city, hour)
                 self.assertEqual(len(offers), 4)
-                self.assertEqual({o["kind"] for o in offers}, {"deliver", "supply"})
+                self.assertEqual({o["kind"] for o in offers[:2]}, {"deliver", "supply"})
                 for offer in offers:
                     if offer["kind"] == "deliver":
                         self.assertIn(offer["to_city"], MAP[city]["connections"])
                         self.assertIn(offer["quantity"], range(5, 11))
-                    else:
+                    elif offer["kind"] == "supply":
                         self.assertNotIn(offer["good"], SPECIALTIES[city]["makes"])
                         self.assertIn(offer["quantity"], range(5, 16))
 
@@ -1657,6 +1657,67 @@ class ContractTests(ContractTest):
         self.take("supply")
         delete_save("a")
         self.assertEqual(open_contracts("a"), [])
+
+
+class BountyTests(ContractTest):
+    def setUp(self):
+        super().setUp()
+        put_bandit()
+
+    def bounties(self, city):
+        return [o for o in board(city) if o["kind"] == "bounty"]
+
+    def test_both_ends_offer_the_same_bounty(self):
+        (here,), (there,) = self.bounties("baghdad"), self.bounties("mosul")
+        self.assertEqual(here["offer_id"], there["offer_id"])
+        self.assertEqual(here["reward"], 120)  # 60 + 30 * danger 2
+        self.assertEqual(self.bounties("aleppo"), [])
+        self.act("TakeContract", here["offer_id"])
+        self.player["city"] = "mosul"
+        self.assertIn("already taken", self.act("TakeContract", here["offer_id"]))
+
+    def test_the_board_never_grows_past_four(self):
+        execute("DELETE FROM bandits")
+        for road in ("aleppo-mosul", "baghdad-mosul", "damascus-mosul"):
+            execute("INSERT INTO bandits (name, road_id, trait, appeared_at) "
+                    "VALUES (?, ?, 'Tough', 0)", (road, road))
+        self.assertEqual(len(self.bounties("mosul")), 2)
+        self.assertEqual(len(board("mosul")), 4)
+
+    def test_beating_him_pays(self):
+        self.take("bounty")
+        self.on_tigris(self.player)
+        message, player = self.meet(self.player, won=True)
+        self.assertIn("Contract done: beat Zahir the Grey on the Tigris road.", message["text"])
+        self.assertEqual(player["gold"], 220)
+        # +2 for the contract and +1 for any road fight, at both ends
+        self.assertEqual([get_rep("a", c) for c in ("baghdad", "mosul")], [3, 3])
+        self.assertEqual(len(recent_events("baghdad")), 1)
+        self.assertEqual(open_contracts("a"), [])
+
+    def test_no_contract_no_bounty(self):
+        _, player = self.meet(self.on_tigris(), won=True)
+        self.assertEqual(player["gold"], 100)
+
+    def test_someone_else_beating_him_costs_nothing(self):
+        self.take("bounty")
+        self.meet(self.on_tigris(create_new_player("b", "Sara")), won=True)
+        self.now += 30 * DAY  # even when the player only comes back much later
+        message = self.act("Rest")
+        self.assertIn("Someone else has beaten Zahir the Grey", message)
+        self.assertEqual((get_rep("a", "baghdad"), open_contracts("a")), (0, []))
+
+    def test_a_bounty_runs_out_after_a_week(self):
+        self.take("bounty")
+        self.now += 7 * DAY
+        self.assertIn("A contract ran out", self.act("Rest"))
+        self.assertEqual(get_rep("a", "baghdad"), -2)
+
+    def test_a_bounty_on_a_closed_road_needs_the_level(self):
+        put_bandit(road="damascus-mosul")
+        self.player["city"] = "damascus"
+        (offer,) = self.bounties("damascus")
+        self.assertIn("needs level 3", self.act("TakeContract", offer["offer_id"]))
 
 
 class LevelTests(GameTest):

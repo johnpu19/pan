@@ -1,5 +1,6 @@
 import random
 
+from .activities import buy_round, give_alms, listen, read_letters, visit_hammam
 from .caravan import (
     add_goods,
     buy_camel,
@@ -7,6 +8,8 @@ from .caravan import (
     goods_owned,
     load_cargo,
     pack_free_space,
+    paid_per_unit,
+    remember_cost,
     remove_goods,
     sell_camel,
     unload_cargo,
@@ -38,15 +41,17 @@ from .inventory_service import (
 from .levels import add_xp
 from .map import MAP
 from .money import format_money
+from .people import give_gift, talk
 from .player import normalize_player
 from .prices import move_price, percent_from_normal, trade_total
 from .stolen import pick_up_goods
 from .travel import continue_travel, start_travel
 from .utils import compute_total_stats, normal_prices
-from .world import earn_rep, event_place, record_event
+from .world import earn_rep, record_event
 
 TRAINABLE_SKILLS = ["strength", "agility", "vitality", "intellect"]
 TRAINING_COST_STEP = 30
+TRADE_XP_PER_UNIT = 3  # for goods sold at a profit
 UNITS_PER_REP = 10
 MAX_TRADE_REP_PER_VISIT = 3  # so nobody gets famous without traveling
 MIN_HEALTH_TO_FIGHT = 0.2
@@ -57,12 +62,20 @@ CITY_ONLY_ACTIONS = {
     "BuyMax": "trade",
     "Sell": "trade",
     "SellAll": "trade",
+    "Talk": "talk to people in the city",
+    "Gift": "give gifts",
+    "Listen": "listen to rumours",
+    "BuyRound": "buy a round of coffee",
+    "GiveAlms": "give alms",
+    "Hammam": "visit a hammam",
+    "ReadLetters": "read in the library",
     "TakeContract": "take a contract",
     "HandOver": "hand over goods",
     "PickUp": "pick up goods",
     "Rest": "rest at a caravanserai",
     "Visit Healer": "visit a hakim",
     "Train": "train",
+    "Fight": "look for a fight",
     "BuyCamel": "buy camels",
     "SellCamel": "sell camels",
 }
@@ -153,7 +166,7 @@ def buy_goods(player, item_name, quantity):
         return f"You need {format_money(total_price)} to buy that."
 
     player["gold"] -= total_price
-    player["trade_xp"] += quantity
+    remember_cost(player, item_name, quantity, total_price)
     add_goods(player, item_name, quantity)
     record_trade(player, "buy", item_name, quantity, total_price)
 
@@ -202,7 +215,6 @@ def sell_goods(player, item_name, quantity):
 
     remove_goods(player, item_name, quantity)
     player["gold"] += total_price
-    player["trade_xp"] += quantity * 2
     record_trade(player, "sell", item_name, quantity, total_price)
 
     lines = [
@@ -210,8 +222,15 @@ def sell_goods(player, item_name, quantity):
         f"({each(total_price, quantity)})."
     ]
     lines[0] += push_price(player, item_name, -quantity)
-    if item_name in SPECIALTIES[player["city"]]["wants"]:
-        lines += add_xp(player, quantity)
+
+    # Only a real profit teaches anything, so buying and reselling in circles
+    # earns no experience of either kind.
+    profit = total_price - round(paid_per_unit(player, item_name) * quantity)
+    if profit > 0:
+        lines.append(f"Profit: {format_money(profit)}.")
+        player["trade_xp"] += quantity * TRADE_XP_PER_UNIT
+        if item_name in SPECIALTIES[player["city"]]["wants"]:
+            lines += add_xp(player, quantity)
 
     return "\n".join(lines + earn_trade_rep(player, quantity))
 
@@ -237,14 +256,12 @@ def city_fight(player, enemy_name):
     result = fight(player, enemy_name)
     won = result.won
     verb = "defeated" if won else "was beaten by"
-    place = f"in {MAP[player['city']]['name']}"
-    if player["travel"]["active"]:
-        place = f"on the {player['travel']['route_name']}"
     record_event(
         "fight",
-        f"{player['name']} {verb} {with_article(enemy_name)} {place}.",
+        f"{player['name']} {verb} {with_article(enemy_name)} "
+        f"in {MAP[player['city']]['name']}.",
         player_id=player["id"],
-        **event_place(player),
+        city_id=player["city"],
         data={"enemy": enemy_name, "won": won},
     )
     return fight_scene(player, result, f"{with_article(enemy_name)[0].upper()}{with_article(enemy_name)[1:]} picks a fight with you.")
@@ -334,6 +351,20 @@ def _perform(action, player, item_name, quantity, destination):
     if action == "Continue Travel":
         return continue_travel(player)
 
+    if action == "Talk":
+        return talk(player, item_name)
+    if action == "Gift":
+        return give_gift(player, item_name)
+    if action == "Listen":
+        return listen(player)
+    if action == "BuyRound":
+        return buy_round(player)
+    if action == "GiveAlms":
+        return give_alms(player)
+    if action == "Hammam":
+        return visit_hammam(player)
+    if action == "ReadLetters":
+        return read_letters(player, item_name)
     if action == "TakeContract":
         return take_contract(player, item_name)
     if action == "HandOver":

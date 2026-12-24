@@ -29,6 +29,15 @@ DEFAULT_TRAVEL = {
     "encounter": None,  # {"enemy", "toll"} and for named bandits "bandit", "name", "trait"
 }
 
+# What the player has done since arriving in this city, see activities.py.
+# The texts stay readable until they leave.
+DEFAULT_VISIT = {
+    "rumour": None,
+    "alms": False,
+    "hammam": False,
+    "library": None,
+}
+
 DEFAULT_PLAYER = {
     "id": None,  # the id of the save
     "name": "Traveler",
@@ -38,6 +47,7 @@ DEFAULT_PLAYER = {
     "level": 1,
     "xp": 0,
     "trade_xp": 0,
+    "paid": {},  # average dirhams paid per unit of each good, see caravan.py
     "swift_journey": False,  # the next journey is a day shorter, see rooms.py
     "visit_trade_rep": 0,  # standing earned by trading since arriving here
     "base_stats": DEFAULT_BASE_STATS,
@@ -53,6 +63,7 @@ DEFAULT_PLAYER = {
     },
     "caravan": {"camels": 0, "cargo": {}},
     "travel": DEFAULT_TRAVEL,
+    "visit": DEFAULT_VISIT,
 }
 
 
@@ -121,7 +132,7 @@ def normalize_player(data):
     for key, value in data.items():
         if value is None:
             continue
-        if key in ("base_stats", "trade_inventory", "equipment", "caravan", "travel"):
+        if key in ("base_stats", "trade_inventory", "equipment", "caravan", "travel", "visit"):
             player[key].update(value)
         elif key in player:
             player[key] = value

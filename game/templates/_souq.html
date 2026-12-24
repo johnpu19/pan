@@ -1,0 +1,30 @@
+{# Prices with buying and selling. Used on the world map and in the souq itself;
+   set `return_to` and `place` before including it. #}
+<div class="scroll">
+<table class="prices">
+    <tr><th>Good</th><th>Buy</th><th>Sell</th><th>Price</th><th>Have</th></tr>
+    {% for item, prices in market.items() %}
+        <tr>
+            <td>{{ item }}</td>
+            <td>{% if prices.buy is none %}–{% else %}{{ prices.buy | money }}{% endif %}</td>
+            <td>{{ prices.sell | money }}</td>
+            <td>{{ trend(prices) }}</td>
+            <td>{{ player.trade_inventory.get(item, 0) + player.caravan.cargo.get(item, 0) }}</td>
+        </tr>
+    {% endfor %}
+</table>
+</div>
+<form method="post" action="{{ url_for('action') }}" class="inline-buttons">
+    <input type="hidden" name="return_to" value="{{ return_to }}">
+    <input type="hidden" name="place" value="{{ place or '' }}">
+    {{ select("item_name", market.keys() | list) }}
+    <input type="number" name="quantity" value="1" min="1" style="width:60px" aria-label="Quantity">
+    <button type="submit" name="action" value="Buy">Buy</button>
+    <button type="submit" name="action" value="BuyMax" title="As much as you can carry and afford">Buy max</button>
+    <button type="submit" name="action" value="Sell">Sell</button>
+</form>
+<form method="post" action="{{ url_for('action') }}">
+    <input type="hidden" name="return_to" value="{{ return_to }}">
+    <input type="hidden" name="place" value="{{ place or '' }}">
+    <button type="submit" name="action" value="SellAll">Sell all goods</button>
+</form>

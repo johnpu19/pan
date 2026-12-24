@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta charset="UTF-8">
     <title>Caravans of Baghdad</title>
     <style>
@@ -158,16 +159,6 @@
             color: #3e2f1c;
         }
 
-        .fold {
-            margin: 12px 0;
-        }
-
-        .fold summary {
-            cursor: pointer;
-            font-weight: bold;
-            color: #3e2f1c;
-        }
-
         .city-panel button {
             width: 100%;
             margin-top: 4px;
@@ -175,6 +166,110 @@
 
         .city-panel .inline-buttons button {
             width: auto;
+        }
+
+        /* ── City map: the picture with one panel beside it ── */
+        .city-page h1 {
+            margin: 0 0 12px;
+        }
+
+        .city-columns {
+            display: grid;
+            grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+            gap: 18px;
+            align-items: start;
+            max-width: 1160px;
+        }
+
+        .city-map {
+            display: block;
+            width: 100%;
+            height: auto;
+            border: 1px solid #c9b88c;
+        }
+
+        .place .tag {
+            fill: #fff8dc;
+        }
+
+        .place text {
+            font: 600 21px Georgia, serif;
+            fill: #3e2f1c;
+        }
+
+        .place:hover .tag {
+            fill: #ffffff;
+        }
+
+        .place:focus-visible {
+            outline: none;
+        }
+
+        .place:focus-visible .tag {
+            stroke: #3e2f1c;
+            stroke-width: 3;
+        }
+
+        .place.open .tag {
+            fill: var(--accent);
+        }
+
+        .place.open text {
+            fill: #ffffff;
+        }
+
+        .place-panel h2 {
+            margin: 0 0 6px;
+        }
+
+        .place-panel h3 {
+            margin: 18px 0 4px;
+        }
+
+        .place-panel summary {
+            cursor: pointer;
+            margin-top: 14px;
+        }
+
+        .place-panel button {
+            min-height: 36px;
+        }
+
+        .row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 10px;
+            align-items: center;
+            padding: 6px 0;
+        }
+
+        .row span {
+            flex: 1 1 160px;
+        }
+
+        .person {
+            margin-top: 18px;
+            padding-top: 12px;
+            border-top: 2px solid var(--accent);
+        }
+
+        .person blockquote {
+            margin: 8px 0 0;
+            font-style: italic;
+        }
+
+        .scroll {
+            overflow-x: auto;
+        }
+
+        table.prices {
+            width: 100%;
+            font-size: 13px;
+        }
+
+        table.prices th,
+        table.prices td {
+            padding: 3px 5px;
         }
 
         /* ── Caravan display ── */
@@ -261,6 +356,90 @@
         .page {
             padding: 20px;
         }
+
+        /* ── Phone width ── */
+        @media (max-width: 760px) {
+            .topbar {
+                flex-wrap: wrap;
+                gap: 6px 20px;
+                padding: 8px 12px;
+            }
+
+            .topbar-stats {
+                flex-wrap: wrap;
+                gap: 4px 14px;
+            }
+
+            .nav {
+                overflow-x: auto;
+            }
+
+            .nav a {
+                flex: 1 0 auto;
+                padding: 12px 10px;
+                text-align: center;
+            }
+
+            .strip {
+                padding: 6px 12px;
+                white-space: normal;
+            }
+
+            .page {
+                padding: 12px;
+            }
+
+            .home .map-panel,
+            .home .city-panel {
+                flex: 1 1 100%;
+                min-width: 0;
+                box-sizing: border-box;
+            }
+
+            .city-panel th,
+            .city-panel td {
+                white-space: normal;
+            }
+
+            /* World map: bigger words, and no legend that nobody could read. */
+            .city-name {
+                font-size: 24px;
+            }
+
+            .city-name.above {
+                transform: translateY(-6px);
+            }
+
+            .city-name.below {
+                transform: translateY(6px);
+            }
+
+            .route-info {
+                font-size: 18px;
+            }
+
+            .route-info.below {
+                transform: translateY(12px);
+            }
+
+            .legend {
+                display: none;
+            }
+
+            .city-columns {
+                grid-template-columns: minmax(0, 1fr);
+            }
+
+            .place text {
+                font-size: 25px;
+            }
+
+            .page button,
+            .page select,
+            .page input[type="number"] {
+                min-height: 40px;
+            }
+        }
     </style>
 {% macro offset_label(offset) %}{% if offset > 0 %} (+{{ offset }}){% elif offset < 0 %} ({{ offset }}){% endif %}{% endmacro %}
 {% macro trend(prices) %}<span class="trend trend-{{ prices.trend }}">{% if prices.trend == "high" %}▲ high{% elif prices.trend == "low" %}▼ low{% else %}– average{% endif %}{% if prices.percent %}<br>{{ prices.percent | abs }}% {{ "above" if prices.percent > 0 else "below" }} normal{% endif %}</span>{% endmacro %}
@@ -301,7 +480,7 @@ Renders a <select> that restores the last submitted value from last_form.
     <div class="nav">
         <a href="{{ url_for('world') }}"     class="{% if active_page == 'world'     %}active{% endif %}">Map</a>
         <a href="{{ url_for('character') }}" class="{% if active_page == 'character' %}active{% endif %}">Character</a>
-        <a href="{{ url_for('market') }}"    class="{% if active_page == 'market'    %}active{% endif %}">Souq & City</a>
+        <a href="{{ url_for('city') }}"      class="{% if active_page == 'city'      %}active{% endif %}">City</a>
         <a href="{{ url_for('caravan') }}"   class="{% if active_page == 'caravan'   %}active{% endif %}">Caravan</a>
         <a href="{{ url_for('start') }}">Characters</a>
     </div>
@@ -317,16 +496,18 @@ Renders a <select> that restores the last submitted value from last_form.
 
     <div class="page">
 
-        {% if message %}
+        {# What people say is shown beside them in the city, not up here. #}
+        {% set notice = message.news if message.speaker else message %}
+        {% if notice %}
             {#- The box keeps line breaks, so the tags below sit tight together. -#}
             <div class="message">
-                {%- if message is mapping -%}
-                    <strong>{{ message.text }}</strong>
-                    {%- if message.details -%}
-                        <details><summary>Full fight</summary><div class="fight-log">{{ message.details | join("\n") }}</div></details>
+                {%- if notice is mapping -%}
+                    <strong>{{ notice.text }}</strong>
+                    {%- if notice.details -%}
+                        <details><summary>Full fight</summary><div class="fight-log">{{ notice.details | join("\n") }}</div></details>
                     {%- endif -%}
                 {%- else -%}
-                    <strong>{{ message }}</strong>
+                    <strong>{{ notice }}</strong>
                 {%- endif -%}
             </div>
         {% endif %}

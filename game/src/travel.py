@@ -4,7 +4,7 @@ from .encounters import roll_encounter
 from .levels import ESCORT_LEVEL, add_xp
 from .map import MAP
 from .money import format_money
-from .player import DEFAULT_TRAVEL
+from .player import DEFAULT_TRAVEL, DEFAULT_VISIT
 from .roads import effective_danger
 from .rooms import SWIFT_DAYS
 from .stolen import pick_up_goods
@@ -102,6 +102,7 @@ def continue_travel(player):
         player["city"] = travel["to"]
         player["travel"] = dict(DEFAULT_TRAVEL)
         player["visit_trade_rep"] = 0
+        player["visit"] = dict(DEFAULT_VISIT)
         record_event(
             "arrive",
             f"{player['name']} arrived in {MAP[player['city']]['name']} "

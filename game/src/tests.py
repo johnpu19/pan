@@ -7,15 +7,18 @@ import time
 import unittest
 from email.utils import parsedate_to_datetime
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 # Tests must never touch the real saves in the home folder.
 _test_data = tempfile.TemporaryDirectory()
 os.environ["CARAVANS_DATA"] = _test_data.name
 
-from .actions import handle_action
+from .actions import handle_action, healer_cost
+from .activities import best_trade, rumours
 from .bandits import NAMES, TRAITS, bandit_enemy, bandit_on, living_bandits
 from .caravan import goods_owned, pack_free_space
 from .caravanserai import at_halfway, get_inn
+from .city_art import COLOURS, HEIGHT, PLACES, SPECIAL_NAMES, WIDTH, city_map
 from .contracts import (
     MAX_CONTRACTS,
     board,
@@ -25,15 +28,16 @@ from .contracts import (
 from .encounters import flee_chance, roll_encounter
 from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
-from .data import CITIES, SPECIALTIES
+from .data import CITIES, GOODS, SPECIALTIES
 from .items import ITEM_TEMPLATES, create_item_instance
 from .levels import add_xp
 from .map import MAP
 from .money import format_money
 from .prices import get_pressure, move_price, percent_from_normal, price_trend, trade_total
+from .people import CONDITIONS, TIERS, load_people, talk, what_is_true
 from .player import clean_name, create_new_player, load_player, normalize_player
 from .rooms import ROOMS, get_rooms, true_rumour
-from .stolen import stolen_from, waiting_goods
+from .stolen import bandit_takes, stolen_from, waiting_goods
 from .storage import data_folder, delete_save, execute, load_save, transaction, write_save
 from .utils import compute_total_stats, get_market, get_trade_bonus
 from .roads import (
@@ -387,6 +391,57 @@ class EconomyTests(GameTest):
         self.assertEqual(format_money(100), "5 dinars")
 
 
+class TradeXpTests(GameTest):
+    def setUp(self):
+        super().setUp()
+        self.player = new_player()
+        self.player["gold"] = 5000
+        self.player["caravan"]["camels"] = 2
+
+    def act(self, action, item_name, quantity=1):
+        message, self.player = handle_action(action, self.player, item_name, quantity)
+        return message
+
+    def test_buying_earns_nothing(self):
+        self.act("Buy", "Dates", 10)
+        self.assertEqual(self.player["trade_xp"], 0)
+
+    def test_buying_and_reselling_in_circles_earns_nothing(self):
+        for good in ("Dates", "Incense"):  # Baghdad wants incense
+            for _ in range(20):
+                self.act("Buy", good, 10)
+                self.assertNotIn("Profit", self.act("Sell", good, 10))
+        self.assertEqual((self.player["trade_xp"], self.player["xp"]), (0, 0))
+
+    def test_a_real_profit_earns_xp(self):
+        before = self.player["gold"]
+        self.act("Buy", "Dates", 10)
+        self.player["city"] = "mosul"
+        message = self.act("Sell", "Dates", 10)
+        profit = self.player["gold"] - before
+        self.assertGreater(profit, 0)
+        self.assertIn(f"Profit: {format_money(profit)}.", message)
+        self.assertIn("XP +10.", message)
+        self.assertEqual(self.player["trade_xp"], 30)
+
+    def test_cost_is_the_average_of_all_units_held(self):
+        self.player["paid"] = {"Silk": 10}
+        self.player["trade_inventory"]["Silk"] = 5
+        gold = self.player["gold"]
+        self.act("Buy", "Silk", 5)
+        spent = gold - self.player["gold"]
+        self.assertAlmostEqual(self.player["paid"]["Silk"], (50 + spent) / 10)
+        cost = self.player["paid"]["Silk"]
+        self.act("Sell", "Silk", 4)
+        self.assertEqual(self.player["paid"]["Silk"], cost)
+
+    def test_goods_from_old_saves_count_at_their_typical_price(self):
+        self.player["trade_inventory"]["Dates"] = 5
+        self.player["city"] = "mosul"  # sells dates for less than 8 dirhams
+        self.assertNotIn("Profit", self.act("Sell", "Dates", 5))
+        self.assertEqual(self.player["trade_xp"], 0)
+
+
 class RoadTests(GameTest):
     def setUp(self):
         super().setUp()
@@ -466,6 +521,15 @@ class EventTests(GameTest):
             event = recent_events("baghdad")[0]
             self.assertEqual(event["kind"], "fight")
             self.assertEqual(event["summary"], f"Jan {verb} an Ayyar in Baghdad.")
+
+    def test_no_fights_of_your_own_while_traveling(self):
+        player = on_the_road(new_player())
+        player["travel"]["encounter"] = None
+        with patch("src.actions.fight") as fight_mock:
+            message, after = handle_action("Fight", player, "Ayyar")
+        self.assertEqual(message, "You cannot look for a fight while traveling.")
+        fight_mock.assert_not_called()
+        self.assertEqual(after, normalize_player(player))
 
     def test_road_encounters(self):
         for won in (True, False):
@@ -1128,7 +1192,9 @@ class RoomTests(InnTest):
         self.assertIn("need your own Workshop", self.act("MakeRobes"))
         self.act("BuildRoom", "Workshop")
         self.assertIn("take 8 Silk", self.act("MakeRobes", quantity=4))
+        self.player["paid"]["Silk"] = 20
         self.act("MakeRobes", quantity=3)
+        self.assertEqual(self.player["paid"]["Robes"], 40)
         self.assertEqual(self.player["trade_inventory"]["Silk"], 1)
         self.assertEqual(self.player["trade_inventory"]["Robes"], 3)
 
@@ -1722,6 +1788,151 @@ class BountyTests(ContractTest):
         self.assertIn("needs level 3", self.act("TakeContract", offer["offer_id"]))
 
 
+class ActivityTests(ContractTest):
+    def setUp(self):
+        super().setUp()
+        self.player["gold"] = 500
+
+    def all_rumours(self):
+        return [line for lines in rumours(self.player).values() for line in lines]
+
+    def test_each_works_once_per_visit_and_again_after_a_journey(self):
+        for city in ("mosul", "baghdad"):
+            for action, extra in (
+                ("Listen", None), ("GiveAlms", None), ("Hammam", None),
+                ("ReadLetters", "mosul"),
+            ):
+                if action == "ReadLetters" and self.player["city"] != "baghdad":
+                    continue
+                self.player["current_health"] = 30
+                self.assertNotIn("have", self.act(action, extra))
+                before = normalize_player(self.player)
+                self.assertRegex(self.act(action, extra), "already|have heard")
+                self.assertEqual(self.player, before)
+            self.walk_to(city)
+
+    def test_one_rumour_per_visit_free_or_paid(self):
+        self.act("Listen")
+        heard, gold = self.player["visit"]["rumour"], self.player["gold"]
+        self.assertIn("have heard", self.act("BuyRound"))
+        self.assertEqual((self.player["visit"]["rumour"], self.player["gold"]), (heard, gold))
+
+    def test_listening_is_free_and_tells_something_true(self):
+        told = set()
+        for _ in range(60):
+            self.player["visit"]["rumour"] = None
+            self.act("Listen")
+            told.add(self.player["visit"]["rumour"])
+        self.assertLessEqual(told, set(self.all_rumours()))
+        self.assertGreater(len(told), 5)
+        self.assertEqual(self.player["gold"], 500)
+
+    def test_rumours_follow_the_game(self):
+        def told(text):
+            return any(text in line for line in self.all_rumours())
+
+        self.assertEqual(set(rumours(self.player)), {"work", "wanted"})
+        move_price("mosul", "Silk", 32)
+        self.assertTrue(told("Silk sells 8% above normal in Mosul."))
+        change_danger_offset("baghdad-mosul", 1)
+        self.assertTrue(told("The road between Baghdad and Mosul is more dangerous than usual."))
+        bandit = living_bandits()[0]
+        bandit_takes(bandit["id"], "b", {"Silk": 3, "Dates": 4})
+        self.assertTrue(told(f"{bandit['name']} is hiding 7 stolen goods"))
+        record_event("fight", "Sara defeated an Ayyar in Mosul.", player_id="b", city_id="mosul")
+        self.assertTrue(told("News from Mosul: Sara defeated an Ayyar in Mosul."))
+        record_event("fight", "Jan defeated an Ayyar in Aleppo.", player_id="a", city_id="aleppo")
+        self.assertFalse(told("Jan defeated"))  # you know that yourself
+        self.now += 3 * DAY
+        self.assertFalse(told("above normal"))
+        self.assertFalse(told("more dangerous"))
+
+    def test_rumoured_work_and_prices_are_what_you_find_there(self):
+        for city in ("damascus", "aleppo", "mosul"):
+            there = {**self.player, "city": city}
+            for offer in board(city):
+                line = f"for {format_money(offer['reward'])}."
+                self.assertTrue(any(
+                    f"notice board in {MAP[city]['name']}" in r and r.endswith(line)
+                    for r in self.all_rumours()))
+            for good in SPECIALTIES[city]["wants"]:
+                price = format_money(get_market(there)[good]["sell"])
+                self.assertIn(
+                    f"The souq in {MAP[city]['name']} pays you {price} for {good} today.",
+                    self.all_rumours())
+
+    def test_the_best_trade_really_brings_that_profit(self):
+        for city in MAP:
+            self.player = new_player()
+            self.player.update(gold=2000, city=city, level=3)
+            self.act("BuyRound")
+            self.assertEqual(self.player["gold"], 1990)
+            rumour = self.player["visit"]["rumour"]
+            profit, good, there = best_trade(self.player)
+            self.assertIn(f"10 {good} to {MAP[there]['name']}", rumour)
+            self.act("Buy", good, 10)
+            self.player["city"] = there
+            message = self.act("Sell", good, 10)
+            self.assertEqual(self.player["gold"], 1990 + profit)
+            self.assertIn(f"Profit: {format_money(profit)}.", message)
+            self.assertIn(f"{format_money(profit)} profit", rumour)
+            self.now += 5 * DAY
+
+    def test_the_best_trade_only_uses_open_roads_and_admits_when_there_is_none(self):
+        self.player["city"] = "damascus"
+        self.assertNotEqual(best_trade(self.player)[2], "mosul")  # needs level 3
+        with patch("src.activities.best_trade", return_value=(0, "Silk", "aleppo")):
+            self.act("BuyRound")
+        self.assertIn("Nothing from this souq", self.player["visit"]["rumour"])
+
+    def test_alms(self):
+        message = self.act("GiveAlms")
+        self.assertIn("rises to 1", message)
+        self.assertEqual(self.player["gold"], 490)
+        self.assertEqual(get_rep("a", "baghdad"), 1)
+        self.assertEqual(recent_events("baghdad")[0]["summary"], "Jan gave alms in Baghdad.")
+
+    def test_hammam_heals_a_little_and_costs_less_than_the_hakim(self):
+        self.assertIn("already at full health", self.act("Hammam"))
+        self.assertFalse(self.player["visit"]["hammam"])
+        self.player["current_health"] = 50
+        self.assertGreater(healer_cost(self.player), 5)
+        self.act("Hammam")
+        self.assertEqual((self.player["current_health"], self.player["gold"]), (70, 495))
+        self.player["visit"]["hammam"] = False
+        self.player["current_health"] = 95
+        self.act("Hammam")
+        self.assertEqual(self.player["current_health"], 100)
+
+    def test_library_letters_give_the_real_prices(self):
+        move_price("aleppo", "Silk", -40)
+        self.act("ReadLetters", "aleppo")
+        market = get_market({**self.player, "city": "aleppo"})
+        for good in GOODS:
+            self.assertIn(f"{good} {format_money(market[good]['sell'])}",
+                          self.player["visit"]["library"])
+
+    def test_library_mistakes_do_not_use_up_the_visit(self):
+        for city in ("baghdad", "cairo", None):
+            self.assertIn("other three cities", self.act("ReadLetters", city))
+        self.player["city"] = "mosul"
+        self.assertIn("Only Baghdad", self.act("ReadLetters", "aleppo"))
+        self.assertIsNone(self.player["visit"]["library"])
+
+    def test_without_money_nothing_is_used_up(self):
+        self.player.update(gold=4, current_health=50)
+        for action in ("BuyRound", "GiveAlms", "Hammam"):
+            before = normalize_player(self.player)
+            self.act(action)
+            self.assertEqual(self.player, before)
+
+    def test_not_while_traveling(self):
+        self.player = on_the_road(self.player)
+        self.player["travel"]["encounter"] = None
+        for action in ("Listen", "BuyRound", "GiveAlms", "Hammam", "ReadLetters"):
+            self.assertIn("while traveling", self.act(action, "mosul"))
+
+
 class LevelTests(GameTest):
     def test_levels_unlock_camels_escorts_and_desert_track(self):
         player = new_player()
@@ -1774,12 +1985,257 @@ class WebTest(unittest.TestCase):
         return response.get_data(as_text=True)
 
 
+PERSON = """
+[[person]]
+name = "Zaynab"
+city = "baghdad"
+place = "library"
+personality = "Test."
+likes = "Dates"
+"""
+ANY_LINE = '[[person.line]]\nwhen = "any"\nsay = "Hello {name}."\n'
+
+
+class PeopleTest(BanditTest):
+    def setUp(self):
+        super().setUp()
+        put_bandit(road="aleppo-damascus")
+        self.player = new_player()
+
+    def file(self, text):
+        """Use this text as people.toml."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, "people.toml")
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(text)
+        patcher = patch("src.people.PEOPLE_FILE", path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return path
+
+    def lines(self, *lines):
+        self.file(PERSON + ANY_LINE + "".join(
+            f'[[person.line]]\nwhen = "{when}"\nsay = "{say}"\n' for when, say in lines))
+
+    def said(self, times=40):
+        """Everything Zaynab says when asked many times."""
+        said = set()
+        for _ in range(times):
+            message, self.player = handle_action("Talk", self.player, "Zaynab")
+            said.add(message["text"])
+        return said
+
+
+class PeopleFileTests(PeopleTest):
+    def test_the_shipped_file(self):
+        people, problems = load_people()
+        self.assertEqual(problems, [])
+        for city in MAP:
+            self.assertEqual(len([p for p in people if p["city"] == city]), 2)
+        for person in people:
+            self.assertGreaterEqual(len(person["lines"]), 8)
+            whens = {line["when"] for line in person["lines"]}
+            self.assertLessEqual({"any", "first meeting", "gift now", "after gift"}, whens)
+            for line in person["lines"]:
+                self.assertLessEqual(len(line["say"]), 110, line["say"])
+        used = {line["when"] for p in people for line in p["lines"]}
+        self.assertEqual(used, set(CONDITIONS))
+
+    def test_every_shipped_line_can_be_filled_in(self):
+        for person in load_people()[0]:
+            for line in person["lines"]:
+                words = dict.fromkeys(CONDITIONS[line["when"]] | {"name", "city"}, "X")
+                self.assertNotIn("{", line["say"].format(**words))
+
+    def test_the_file_explains_every_condition_and_word(self):
+        with open("people.toml", encoding="utf-8") as file:
+            help_text = "".join(line for line in file if line.startswith("#"))
+        for when, words in CONDITIONS.items():
+            self.assertIn(f"#   {when} ", help_text)
+            for word in words:
+                self.assertIn("{" + word + "}", help_text)
+
+    def test_mistakes_are_explained_and_the_rest_still_works(self):
+        good = PERSON + ANY_LINE
+        for text, problem in (
+            ('[[person]\n', "cannot be read"),
+            (good.replace('"baghdad"', '"Cairo"'), "no city called Cairo"),
+            (good.replace('"library"', '"khan"'), "Baghdad has no place called khan"),
+            (good.replace('"Dates"', '"Gold"'), "Gold is not one of the goods"),
+            (good.replace('personality = "Test."', ""), "Zaynab needs a personality"),
+            (PERSON, 'needs at least one line with when = "any"'),
+            (good + good, "two people called Zaynab"),
+            ('person = "x"', "Write [[person]]"),
+        ):
+            self.file(text)
+            _, problems = load_people()
+            self.assertIn(problem, " ".join(problems))
+        for line, problem in (
+            ('when = "full moon"\nsay = "x"', "full moon"),
+            ('when = "any"\nsay = "{good}"', "{good} cannot be used"),
+            ('when = "any"\nsay = "{name.__class__}"', "cannot be used"),
+            ('when = "any"\nsay = "{name!r}"', "cannot be used"),
+            ('when = "any"\nsay = "{name"', "braces do not match"),
+            ('when = "any"', "needs say"),
+        ):
+            self.file(good + "[[person.line]]\n" + line)
+            people, problems = load_people()
+            self.assertIn(problem, " ".join(problems))
+            self.assertEqual(len(people[0]["lines"]), 1)
+
+    def test_changes_are_picked_up_without_a_restart(self):
+        path = self.file(PERSON + ANY_LINE)
+        self.assertEqual(self.said(3), {"Hello Jan."})
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(PERSON + ANY_LINE.replace("Hello", "Good evening"))
+        os.utime(path, ns=(1, 1))
+        self.assertEqual(self.said(3), {"Good evening Jan."})
+
+
+class TalkTests(PeopleTest):
+    def test_first_meeting_only_once(self):
+        self.lines(("first meeting", "Who are you?"))
+        self.assertEqual(self.said(1), {"Who are you?"})
+        self.assertEqual(self.said(), {"Hello Jan."})
+        other, _ = handle_action("Talk", create_new_player("b", "Sara"), "Zaynab")
+        self.assertEqual(other["text"], "Who are you?")
+
+    def test_standing(self):
+        self.lines(*((tier, tier) for tier in set(TIERS.values())))
+        for value, tier in ((0, "stranger"), (15, "known"), (40, "respected"),
+                            (75, "honoured"), (-20, "distrusted"), (-60, "distrusted")):
+            execute("DELETE FROM reputation")
+            execute("INSERT INTO reputation (player_id, city_id, value) "
+                    "VALUES ('a', 'baghdad', ?)", (value,))
+            self.assertEqual(self.said(), {"Hello Jan.", tier})
+
+    def test_last_trade(self):
+        self.lines(("you bought", "Bought {quantity} {good} in {trade_city}"),
+                   ("you sold", "Sold {quantity} {good} in {trade_city}"))
+        self.assertEqual(self.said(), {"Hello Jan."})
+        _, self.player = handle_action("Buy", self.player, "Dates", 4)
+        self.assertIn("Bought 4 Dates in Baghdad", self.said())
+        _, self.player = handle_action("Sell", self.player, "Dates", 3)
+        self.assertEqual(self.said(), {"Hello Jan.", "Sold 3 Dates in Baghdad"})
+
+    def test_last_fight(self):
+        self.lines(("you won", "Beat {enemy}"), ("you lost", "Lost to {enemy}"))
+        for won, text in ((True, "Beat a Mercenary"), (False, "Lost to a Mercenary")):
+            with patch("src.actions.fight", return_value=FightResult(won, enemy="Mercenary")):
+                handle_action("Fight", self.player, "Mercenary")
+            self.assertEqual(self.said(), {"Hello Jan.", text})
+        put_bandit()
+        self.meet(self.on_tigris(), won=True)
+        self.assertIn("Beat Zahir the Grey", self.said())
+
+    def test_prices_are_real(self):
+        self.lines(("price high", "{good} +{percent} {price_city}"),
+                   ("price low", "{good} -{percent} {price_city}"))
+        self.assertEqual(self.said(), {"Hello Jan."})
+        move_price("mosul", "Silk", 32)
+        move_price("aleppo", "Dates", -40)
+        self.assertEqual(self.said(), {"Hello Jan.", "Silk +8 Mosul", "Dates -10 Aleppo"})
+        self.now += 2 * DAY
+        self.assertEqual(self.said(), {"Hello Jan."})
+
+    def test_trade_tips_make_money(self):
+        for city in MAP:
+            player = new_player()
+            player["city"] = city
+            tip = what_is_true(player)["trade tip"]
+            there = next(c for c in MAP if MAP[c]["name"] == tip["price_city"])
+            self.assertIn(there, MAP[city]["connections"])
+            self.assertGreater(CITIES[there][tip["good"]]["sell"],
+                               CITIES[city][tip["good"]]["buy"])
+
+    def test_roads_and_bandits_are_real(self):
+        self.lines(("road dangerous", "{road} {danger} bad"), ("road quiet", "{road} {danger} good"),
+                   ("bandit nearby", "{bandit} towards {road_city}"))
+        self.assertEqual(self.said(), {"Hello Jan."})
+        change_danger_offset("baghdad-mosul", 1)
+        put_bandit(road="baghdad-damascus")
+        self.assertEqual(self.said(), {
+            "Hello Jan.", "Tigris road 3 bad", "Zahir the Grey towards Damascus"})
+        change_danger_offset("baghdad-mosul", -2)
+        self.assertIn("Tigris road 1 good", self.said())
+
+    def test_no_line_twice_in_a_row(self):
+        self.lines(("any", "Two"), ("any", "Three"))
+        last = None
+        for _ in range(50):
+            message, self.player = handle_action("Talk", self.player, "Zaynab")
+            self.assertNotEqual(message["text"], last)
+            last = message["text"]
+
+    def test_gifts_are_remembered_and_give_nothing_back(self):
+        self.lines(("gift now", "Thanks for {good}"), ("after gift", "{gifts} gifts"))
+        self.assertIn("no Dates", handle_action("Gift", self.player, "Zaynab")[0])
+        self.player["trade_inventory"]["Dates"] = 3
+        for _ in range(2):
+            message, self.player = handle_action("Gift", self.player, "Zaynab")
+            self.assertEqual(message["text"], "Thanks for Dates")
+        self.assertEqual(goods_owned(self.player, "Dates"), 1)
+        self.assertEqual((self.player["gold"], self.player["xp"]), (100, 0))
+        self.assertEqual([get_rep("a", city) for city in MAP], [0] * 4)
+        self.assertEqual(get_pressure("baghdad", "Dates"), 0)
+        self.assertEqual(self.said(), {"Hello Jan.", "2 gifts"})
+
+    def test_talking_changes_nothing_else(self):
+        before = normalize_player(self.player)
+        for person in load_people()[0]:
+            self.player["city"] = person["city"]
+            for _ in range(10):
+                message, self.player = handle_action("Talk", self.player, person["name"])
+                self.assertEqual(message["speaker"], person["name"])
+        self.player["city"] = before["city"]
+        self.assertEqual(self.player, before)
+        self.assertEqual(execute("SELECT COUNT(*) FROM events").fetchone()[0], 0)
+
+    def test_only_with_people_who_are_here(self):
+        for name in ("Salma the Dyer", "Nobody", None):
+            self.assertIn("Nobody by that name", handle_action("Talk", self.player, name)[0])
+            self.assertIn("Nobody by that name", handle_action("Gift", self.player, name)[0])
+        self.assertIn("while traveling", handle_action("Talk", self.on_tigris(), "Yusuf Half-Cup")[0])
+
+    def test_deleting_a_character_makes_them_a_stranger(self):
+        self.lines(("first meeting", "Who are you?"))
+        self.said()
+        delete_save("a")
+        self.assertEqual(talk(self.player, "Zaynab")["text"], "Who are you?")
+
+
+class CityArtTests(unittest.TestCase):
+    def test_places_never_cover_each_other(self):
+        for city in MAP:
+            boxes = []
+            for place in city_map(city)["places"]:
+                x, y, half = place["x"], place["y"], place["tag_width"] / 2
+                boxes += [(place["id"], x - 60, y - 42, x + 60, y + 33),
+                          (place["id"], x - half, y + 34, x + half, y + 65)]
+            for i, (one, *a) in enumerate(boxes):
+                self.assertTrue(0 <= a[0] and a[2] <= WIDTH and 0 <= a[1] and a[3] <= HEIGHT,
+                                (city, one))
+                for other, *b in boxes[i + 1:]:
+                    apart = (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
+                    self.assertTrue(one == other or apart, (city, one, other))
+
+    def test_drawings_are_valid_and_different(self):
+        for city in MAP:
+            art = city_map(city)
+            for svg in [art["background"]] + [p["art"] for p in art["places"]]:
+                ElementTree.fromstring(f"<svg>{svg}</svg>")
+        self.assertEqual(len({c["land"] for c in COLOURS.values()}), 4)
+        self.assertEqual(len({c["accent"] for c in COLOURS.values()}), 4)
+        self.assertEqual(len({city_map(c)["background"] for c in MAP}), 4)
+
+
 class PageTests(WebTest):
     def test_home_is_the_map_with_the_city_panel(self):
         html = self.page("/")
         self.assertIn('id="game-map"', html)
         self.assertIn('class="panel city-panel"', html)
-        for action in ("Buy", "Sell", "Rest", "Visit Healer"):
+        for action in ("Buy", "Sell", "BuyMax", "SellAll"):
             self.assertIn(f'value="{action}"', html)
         self.assertEqual(self.page("/world"), html)
 
@@ -1799,7 +2255,7 @@ class PageTests(WebTest):
             record_event("trade", "Someone in Mosul.", city_id="mosul")
 
         self.change(setup)
-        for path in ("/", "/character", "/market", "/caravan"):
+        for path in ("/", "/character", "/city?place=souq", "/caravan"):
             strip = self.strip(self.page(path))
             for text in ("Baghdad", "Known (20)", "Jan sold 3 Dates in Baghdad.",
                          "Damascus danger 3", "Mosul danger 2"):
@@ -1862,7 +2318,7 @@ class PageTests(WebTest):
         self.assertIn("<span>Empty</span>", html)
 
     def test_price_arrows_on_both_pages(self):
-        for path in ("/", "/market"):
+        for path in ("/", "/city?place=souq"):
             html = self.page(path)
             self.assertIn('<span class="trend trend-low">▼ low</span>', html)
             self.assertIn('<span class="trend trend-high">▲ high</span>', html)
@@ -1903,13 +2359,13 @@ class PageTests(WebTest):
 
         self.change(lambda player: (player["trade_inventory"].update(Robes=2),
                                     player["travel"].update(active=False)))
-        for path in ("/", "/market"):
+        for path in ("/", "/city?place=souq"):
             self.assertIn("<td>–</td>", self.page(path))
         self.page("/caravan")
 
     def test_moved_prices_are_shown_on_both_pages(self):
         self.change(lambda player: move_price("baghdad", "Silk", -32))
-        for path in ("/", "/market"):
+        for path in ("/", "/city?place=souq"):
             html = self.page(path)
             self.assertEqual(html.count("8% below normal"), 1)
             self.assertNotIn("above normal", html)
@@ -1943,13 +2399,125 @@ class PageTests(WebTest):
         self.assertIn("<summary>Full fight</summary>", message)
         self.assertNotIn("<details>", self.page("/"))  # shown once
 
-    def test_common_city_actions_are_on_the_map(self):
+    def test_the_world_map_keeps_only_quick_trading(self):
         html = self.page("/")
-        panel = html[html.index('class="panel city-panel"'):]
-        for action in ("Buy", "Sell", "SellAll", "Rest", "Visit Healer", "Fight"):
-            self.assertIn(f'value="{action}"', panel)
-        self.assertIn('<option value="Mercenary"', panel)
-        self.assertNotIn('<option value="Ghul"', panel)
+        for action in ("Rest", "Visit Healer", "Fight", "Train", "TakeContract"):
+            self.assertNotIn(f'value="{action}"', html)
+        self.assertIn('<a href="/city" aria-label="Walk into Baghdad">', html)
+
+    def test_every_city_action_has_one_place(self):
+        homes = {
+            "souq": ("Buy", "BuyMax", "Sell", "SellAll"),
+            "coffee": ("TakeContract", "Listen", "BuyRound"),
+            "inn": ("Rest", "Visit Healer", "Hammam", "BuyCamel", "SellCamel"),
+            "special": ("Train", "ReadLetters"),
+            "gate": ("Travel", "Fight", "GiveAlms"),
+        }
+        self.assertEqual(set(homes), set(PLACES))
+        self.change(lambda player: player["caravan"].update(camels=2))
+        pages = {place: self.page(f"/city?place={place}") for place in PLACES}
+        for home, actions in homes.items():
+            for action in actions:
+                for place, html in pages.items():
+                    self.assertEqual(
+                        f'value="{action}"' in html, place == home, (action, place))
+        self.assertIn('<option value="Mercenary"', pages["gate"])
+        self.assertNotIn('<option value="Ghul"', pages["gate"])
+
+    def test_every_city_has_its_five_places(self):
+        for city, special in SPECIAL_NAMES.items():
+            self.change(lambda player: player.update(city=city))
+            html = self.page("/city")
+            self.assertEqual(html.count('class="place"'), 5)
+            self.assertIn(f">{special}</text>", html)
+            self.assertIn("Click a place on the map", html)
+            for place in PLACES:
+                html = self.page(f"/city?place={place}")
+                self.assertEqual(html.count('class="place open"'), 1)
+                self.assertEqual(html.count("place-panel\">"), 1)
+
+    def test_talking_on_the_page(self):
+        def post(action, name):
+            response = self.client.post("/action", data={
+                "action": action, "item_name": name, "return_to": "city", "place": "coffee"})
+            self.assertEqual(response.headers["Location"], "/city?place=coffee")
+            return self.page("/city?place=coffee")
+
+        html = self.page("/city?place=coffee")
+        self.assertIn("Yusuf Half-Cup", html)
+        self.assertNotIn("Maryam", html)
+        self.assertNotIn('value="Gift"', html)
+        self.assertNotIn("<blockquote", html)
+        html = post("Talk", "Yusuf Half-Cup")
+        self.assertEqual(html.count("The cup is half full"), 1)  # beside him, not on top
+        self.assertNotIn('<div class="message">', html)
+        self.assertNotIn("<blockquote", self.page("/city?place=coffee"))
+
+        self.change(lambda player: player["trade_inventory"].update(Dates=1))
+        self.assertIn("Give 1 Dates", self.page("/city?place=coffee"))
+        self.assertIn("I will have to fill your cup", post("Gift", "Yusuf Half-Cup"))
+
+    def test_other_news_is_not_put_in_someones_mouth(self):
+        with transaction(self.database):
+            offer = board("baghdad")[1]
+        self.client.post("/action", data={"action": "TakeContract", "item_name": offer["offer_id"]})
+        self.change(lambda player: execute("UPDATE contracts SET deadline = 1"))
+        self.client.post("/action", data={
+            "action": "Talk", "item_name": "Yusuf Half-Cup", "return_to": "city", "place": "coffee"})
+        html = self.page("/city?place=coffee")
+        self.assertIn("A contract ran out", html[html.index('<div class="message">'):][:200])
+        self.assertNotIn("ran out", html[html.index("<blockquote"):])
+
+    def test_a_broken_people_file_is_explained_on_the_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "people.toml")
+            with open(path, "w") as file:
+                file.write("[[person]\n")
+            with patch("src.people.PEOPLE_FILE", path):
+                html = self.page("/city?place=coffee")
+        self.assertIn("Something in people.toml needs fixing", html)
+        self.assertIn("Notice board", html)
+
+    def test_every_page_is_set_up_for_phones(self):
+        for path in ("/", "/city", "/character", "/caravan", "/start"):
+            self.assertIn('name="viewport"', self.page(path), path)
+
+    def test_what_you_learned_stays_until_you_leave(self):
+        def post(action, place, name=""):
+            self.client.post("/action", data={
+                "action": action, "item_name": name, "return_to": "city", "place": place})
+
+        post("BuyRound", "coffee")
+        post("ReadLetters", "special", "aleppo")
+        post("GiveAlms", "gate")
+        for _ in range(2):
+            html = self.page("/city?place=coffee")
+            self.assertIn("The best trade from here today", html)
+            self.assertNotIn('value="Listen"', html)
+            html = self.page("/city?place=special")
+            self.assertIn("The souq in Aleppo pays you", html)
+            self.assertNotIn('value="ReadLetters"', html)
+            self.assertNotIn('value="GiveAlms"', self.page("/city?place=gate"))
+
+    def test_only_baghdad_has_a_reading_room(self):
+        self.assertIn("Reading room", self.page("/city?place=special"))
+        self.change(lambda player: player.update(city="aleppo"))
+        self.assertNotIn("Reading room", self.page("/city?place=special"))
+
+    def test_unknown_places_just_show_the_map(self):
+        for path in ("/city?place=palace", "/city?place="):
+            self.assertIn("Click a place on the map", self.page(path))
+
+    def test_actions_come_back_to_the_same_place(self):
+        response = self.client.post("/action", data={
+            "action": "Rest", "return_to": "city", "place": "inn"})
+        self.assertEqual(response.headers["Location"], "/city?place=inn")
+        response = self.client.post("/action", data={
+            "action": "Travel", "destination": "mosul", "return_to": "world"})
+        self.assertEqual(response.headers["Location"], "/world")
+        html = self.page("/city?place=souq")
+        self.assertIn("once you arrive in Mosul", html)
+        self.assertNotIn('value="Buy"', html)
 
     def test_fight_from_the_map_returns_to_the_map(self):
         response = self.client.post("/action", data={
@@ -1958,7 +2526,7 @@ class PageTests(WebTest):
         self.assertIn("A Rival Trader picks a fight with you.", self.page("/"))
 
     def test_pages_remember_the_scroll_position(self):
-        for path in ("/", "/market", "/caravan", "/character"):
+        for path in ("/", "/city?place=souq", "/caravan", "/character"):
             self.assertIn('sessionStorage.setItem("scroll"', self.page(path))
 
     def test_inn_panel_and_map_icon(self):
@@ -2029,7 +2597,7 @@ class StartScreenTests(WebTest):
 
     def test_without_a_character_every_page_leads_to_the_start_screen(self):
         visitor = self.web.app.test_client()
-        for path in ("/", "/world", "/market", "/caravan", "/character"):
+        for path in ("/", "/world", "/city?place=souq", "/caravan", "/character"):
             self.assertEqual(visitor.get(path).headers["Location"], "/start")
         response = visitor.post("/action", data={"action": "Rest"})
         self.assertEqual(response.headers["Location"], "/start")
@@ -2061,16 +2629,16 @@ class StartScreenTests(WebTest):
 
     def test_notice_board_and_contracts_on_the_page(self):
         self.change(lambda player: put_bandit())
-        html = self.page("/")
+        html = self.page("/city?place=coffee")
         self.assertEqual(html.count('value="TakeContract"') + html.count("<em>You need room"), 4)
         self.assertIn("Beat Zahir the Grey on the Tigris road: 6 dinars, 7 days.", html)
         with transaction(self.database):
             offers = board("baghdad")
         for offer in (offers[0], offers[1], offers[-1]):  # deliver, supply, bounty
             self.post("TakeContract", offer["offer_id"])
+        self.assertIn("You already have 3 contracts.", self.page("/city?place=coffee"))
         html = self.page("/")
         self.assertIn("Your contracts 3/3", html)
-        self.assertIn("You already have 3 contracts.", html)
         self.assertIn("Sealed goods", html)
         self.assertNotIn('value="HandOver"', html)
         self.change(lambda player: player["caravan"].update(
@@ -2080,32 +2648,13 @@ class StartScreenTests(WebTest):
         self.assertIn("Contract done: bring", self.page("/"))
         self.page("/caravan")
 
-    def test_board_and_fight_are_folded_but_contracts_are_not(self):
-        def folded(html, name):
-            start = html.index(f'<details class="fold" id="fold-{name}">')
-            return html[start:html.index("</details>", start)]
-
-        with transaction(self.database):
-            put_bandit()
-            offer = board("baghdad")[1]
-        html = self.page("/")
-        self.assertIn("<summary>Notice board (4 offers)</summary>", html)
-        self.assertEqual(folded(html, "board").count('name="item_name"'), 4)
-        self.assertIn('value="Fight"', folded(html, "fight"))
-        self.assertNotIn('value="Rest"', folded(html, "fight"))
-
-        self.post("TakeContract", offer["offer_id"])
-        html = self.page("/")
-        self.assertIn("Notice board (3 offers)", html)
-        self.assertLess(html.index("Your contracts 1/3"), html.index('id="fold-board"'))
-
     def test_an_ended_contract_is_told_when_the_page_opens(self):
         with transaction(self.database):
             offer = board("baghdad")[1]
         self.post("TakeContract", offer["offer_id"])
         self.page("/")
         self.change(lambda player: execute("UPDATE contracts SET deadline = 1"))
-        self.assertIn("A contract ran out", self.page("/market"))
+        self.assertIn("A contract ran out", self.page("/city?place=souq"))
         self.assertNotIn("A contract ran out", self.page("/"))
 
     def test_bandits_hunting_and_stolen_goods_on_the_page(self):
@@ -2138,7 +2687,7 @@ class StartScreenTests(WebTest):
         self.assertNotIn('value="PickUp"', self.page("/"))
 
     def test_buy_max_is_on_both_souqs(self):
-        for path in ("/", "/market"):
+        for path in ("/", "/city?place=souq"):
             self.assertIn('value="BuyMax"', self.page(path))
 
     def test_a_traveling_character_shows_the_road(self):

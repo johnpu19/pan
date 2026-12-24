@@ -16,6 +16,13 @@ from src.actions import (
     rest_cost,
     training_cost,
 )
+from src.activities import (
+    ALMS_COST,
+    HAMMAM_COST,
+    HAMMAM_HEALTH,
+    LIBRARY_CITY,
+    ROUND_COST,
+)
 from src.bandits import living_bandits
 from src.caravan import (
     CAMEL_BUY_PRICE,
@@ -32,6 +39,7 @@ from src.caravan import (
     sealed_on_camels,
 )
 from src.caravanserai import inn_panel, inns_on_map, road_name
+from src.city_art import PLACES, city_map, place_name
 from src.contracts import (
     FAIL_STANDING,
     MAX_CONTRACTS,
@@ -48,6 +56,7 @@ from src.items import ITEM_TEMPLATES
 from src.levels import ESCORT_LEVEL, MAX_LEVEL, max_camels, xp_needed
 from src.map import MAP
 from src.money import format_money
+from src.people import file_problems, people_at
 from src.player import (
     MAX_NAME_LENGTH,
     clean_name,
@@ -71,7 +80,14 @@ from src.travel import escort_cost, get_available_destinations
 from src.utils import compute_total_stats, get_market, get_trade_bonus
 from src.world import get_rep, recent_events, recent_road_events, rep_tier, road_id
 
-PAGES = ("character", "world", "market", "caravan")
+PAGES = ("character", "world", "city", "caravan")
+
+SPECIAL_TEXTS = {
+    "baghdad": "Scholars, copyists and quiet. The right place to learn something.",
+    "damascus": "Sparks, hammers and the best steel there is. The smiths also teach.",
+    "aleppo": "Bales from everywhere, and merchants who have seen it all. Learn from them.",
+    "mosul": "A bridge of boats over the Tigris. The bridge guards like a good practice bout.",
+}
 
 app = Flask(__name__)
 app.secret_key = load_secret_key(data_folder())
@@ -297,17 +313,11 @@ def world():
         can_hire_escort=lambda player: player["level"] >= ESCORT_LEVEL,
         escort_cost=lambda player: escort_cost,
         market=get_market,
-        rest_cost=rest_cost,
-        healer_cost=healer_cost,
         road_dangers=lambda player: all_road_dangers(),
-        enemies=lambda player: CITY_ENEMIES,
         inns=lambda player: inns_on_map(player["id"]),
         inn_panel=inn_panel,
         bandits=lambda player: {b["road_id"]: b for b in living_bandits()},
         road_name=lambda player: road_name,
-        notice_board=lambda player: (
-            [] if player["travel"]["active"] else notice_board(player)
-        ),
         my_contracts=my_contracts,
         MAX_CONTRACTS=lambda player: MAX_CONTRACTS,
         FAIL_COST=lambda player: -FAIL_STANDING,
@@ -328,26 +338,54 @@ def world():
 def caravan():
     return render_page(
         "caravan",
-        CAMEL_BUY_PRICE=lambda player: CAMEL_BUY_PRICE,
-        CAMEL_SELL_PRICE=lambda player: CAMEL_SELL_PRICE,
         CAMEL_CAPACITY=lambda player: CAMEL_CAPACITY,
         caravan_free_space=caravan_free_space,
         pack_free_space=pack_free_space,
     )
 
 
-@app.route("/market")
-def market():
+@app.route("/city")
+def city():
+    """The city the player is in, with at most one place open beside the map."""
+    place = request.args.get("place")
+    if place not in PLACES:
+        place = None
+
     return render_page(
-        "market",
+        "city",
+        place=lambda player: place,
+        people=lambda player: people_at(player, place),
+        people_problems=lambda player: file_problems(),
+        city=lambda player: city_map(player["city"]),
+        special=lambda player: {
+            "name": place_name(player["city"], "special"),
+            "text": SPECIAL_TEXTS[player["city"]],
+        },
         events=lambda player: recent_events(player["city"]),
+        notice_board=lambda player: (
+            [] if player["travel"]["active"] else notice_board(player)
+        ),
         market=get_market,
         enemies=lambda player: CITY_ENEMIES,
         price_days=lambda player: ceil(MAX_PERCENT / RECOVERY_PERCENT_PER_DAY),
         UNITS_PER_REP=lambda player: UNITS_PER_REP,
         MAX_TRADE_REP_PER_VISIT=lambda player: MAX_TRADE_REP_PER_VISIT,
+        ROUND_COST=lambda player: ROUND_COST,
+        ALMS_COST=lambda player: ALMS_COST,
+        HAMMAM_COST=lambda player: HAMMAM_COST,
+        hammam_percent=lambda player: round(HAMMAM_HEALTH * 100),
+        letters_from=lambda player: (
+            [(city_id, data["name"]) for city_id, data in MAP.items() if city_id != LIBRARY_CITY]
+            if player["city"] == LIBRARY_CITY
+            else []
+        ),
         rest_cost=rest_cost,
         healer_cost=healer_cost,
+        CAMEL_BUY_PRICE=lambda player: CAMEL_BUY_PRICE,
+        CAMEL_SELL_PRICE=lambda player: CAMEL_SELL_PRICE,
+        CAMEL_CAPACITY=lambda player: CAMEL_CAPACITY,
+        can_hire_escort=lambda player: player["level"] >= ESCORT_LEVEL,
+        escort_cost=lambda player: escort_cost,
         training_options=lambda player: [
             (skill, f"{skill.title()} ({format_money(training_cost(player, skill))})")
             for skill in TRAINABLE_SKILLS
@@ -388,10 +426,12 @@ def action():
     last_form[return_to] = {
         k: v
         for k, v in request.form.items()
-        if k not in ("action", "return_to", "destination")
+        if k not in ("action", "return_to", "destination", "place")
     }
     session["last_form"] = last_form
 
+    if return_to == "city":
+        return redirect(url_for("city", place=request.form.get("place") or None))
     return redirect(url_for(return_to))
 
 

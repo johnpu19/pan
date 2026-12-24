@@ -45,6 +45,18 @@ def stolen_from(player_id):
     return list(held.values())
 
 
+def goods_held_by_bandits():
+    """[{"name", "ends", "units"}]: what each bandit took, from all players together."""
+    rows = execute(
+        "SELECT b.name, b.road_id, SUM(s.quantity) FROM stolen_goods s "
+        "JOIN bandits b ON b.id = s.bandit_id GROUP BY b.id, b.name, b.road_id ORDER BY b.id"
+    ).fetchall()
+    return [
+        {"name": name, "ends": road.split("-"), "units": units}
+        for name, road, units in rows
+    ]
+
+
 def waiting_goods(player_id):
     """{city_id: {good: quantity}}"""
     rows = execute(

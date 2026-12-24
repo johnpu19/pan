@@ -88,6 +88,15 @@ SCHEMA = (
         status      TEXT NOT NULL,
         PRIMARY KEY (player_id, offer_id)
     )""",
+    # What the people in people.toml remember, see people.py.
+    """CREATE TABLE IF NOT EXISTS people_met (
+        player_id TEXT NOT NULL,
+        person    TEXT NOT NULL,
+        met_at    INTEGER NOT NULL,
+        gifts     INTEGER NOT NULL DEFAULT 0,
+        last_line TEXT,
+        PRIMARY KEY (player_id, person)
+    )""",
     # One inn per player, see caravanserai.py. Income is paid up to income_at.
     """CREATE TABLE IF NOT EXISTS caravanserais (
         player_id     TEXT PRIMARY KEY,
@@ -187,6 +196,7 @@ def clear_message(save_id):
 
 def delete_save(save_id):
     """Removes the player and all they own. Their events stay as history."""
+    execute("DELETE FROM people_met WHERE player_id = ?", (save_id,))
     execute("DELETE FROM contracts WHERE player_id = ?", (save_id,))
     execute("DELETE FROM stolen_goods WHERE player_id = ?", (save_id,))
     execute("DELETE FROM waiting_goods WHERE player_id = ?", (save_id,))

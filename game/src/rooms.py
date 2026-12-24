@@ -100,8 +100,8 @@ def stop_effects(player, rooms):
     return lines
 
 
-def true_rumour():
-    """One line about a price or a road that is not as usual right now."""
+def unusual_prices_and_roads():
+    """Every price and road that is not as usual right now, one line each."""
     rumours = []
     for city, prices in CITIES.items():
         for good in prices:
@@ -120,6 +120,12 @@ def true_rumour():
                 f"the road between {MAP[start]['name']} and {MAP[end]['name']} "
                 f"is {change} than usual"
             )
+    return rumours
+
+
+def true_rumour():
+    """One line about a price or a road that is not as usual right now."""
+    rumours = unusual_prices_and_roads()
     if not rumours:
         return "Your guests agree: prices and roads are all as usual."
     return f"A guest in your majlis tells you: {random.choice(rumours)}."

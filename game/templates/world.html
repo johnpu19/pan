@@ -133,17 +133,25 @@
             {% if is_current %}🏛{% elif is_travel_dst %}⟶{% else %}🏰{% endif %}
         </text>
     
-        <!-- City name label -->
-        {% set label_y = cy + 30 if cy < 160 else cy - 22 %} <text x="{{ cx }}" y="{{ label_y }}" text-anchor="middle"
+        <!-- City name label, on the side away from the roads -->
+        {% set side = "above" if cy < 160 else "below" %}
+        {% set label_y = cy - 36 if cy < 160 else cy + 32 %} <text class="city-name {{ side }}" x="{{ cx }}" y="{{ label_y }}" text-anchor="middle"
             font-size="12" font-family="Georgia,serif" fill="{% if is_current %}#3e2f1c{% else %}#5a4020{% endif %}"
             font-weight="{% if is_current %}bold{% else %}normal{% endif %}" style="pointer-events:none; user-select:none">
             {{ city_data.name }}
             </text>
     
+            {% if is_current %}
+            <a href="{{ url_for('city') }}" aria-label="Walk into {{ city_data.name }}">
+                <title>Walk into {{ city_data.name }}</title>
+                <circle cx="{{ cx }}" cy="{{ cy }}" r="28" fill="transparent" />
+            </a>
+            {% endif %}
+
             <!-- Route info tooltip on reachable cities -->
             {% if is_reachable %}
             {% set route = available_destinations[city_id] %}
-            {% set info_y = cy + 44 if cy < 160 else cy - 36 %} <text x="{{ cx }}" y="{{ info_y }}" text-anchor="middle"
+            {% set info_y = cy - 22 if cy < 160 else cy + 46 %} <text class="route-info {{ side }}" x="{{ cx }}" y="{{ info_y }}" text-anchor="middle"
                 font-size="9" font-family="Georgia,serif" fill="#7a5c20" style="pointer-events:none; user-select:none">
                 {{ route.distance }}d · danger {{ route.danger }}{{ offset_label(route.danger_offset) }}
                 </text>
@@ -151,12 +159,14 @@
                 {% endfor %}
     
                 <!-- ── Legend ── -->
+                <g class="legend">
                 <circle cx="16" cy="310" r="6" fill="#c8942a" stroke="#3e2f1c" stroke-width="1.5" />
                 <text x="26" y="314" font-size="9" font-family="Georgia,serif" fill="#3e2f1c">You are here</text>
                 <circle cx="100" cy="310" r="6" fill="#fff8dc" stroke="#8b6914" stroke-width="1.5" />
                 <text x="110" y="314" font-size="9" font-family="Georgia,serif" fill="#3e2f1c">Can travel</text>
                 <circle cx="175" cy="310" r="6" fill="#d4bc7a" stroke="#a08040" stroke-width="1" />
                 <text x="185" y="314" font-size="9" font-family="Georgia,serif" fill="#3e2f1c">Not connected</text>
+                </g>
     </svg>
     
     <!-- Hidden travel forms — submitted by JS when a city is clicked -->
@@ -219,7 +229,7 @@
                 {% endfor %}
             </table>
             {% if available_destinations %}
-                <p style="color:#5a4020; font-size:13px"><em>Click a city on the map to travel there, or use the buttons below.</em></p>
+                <p style="color:#5a4020; font-size:13px"><em>Click another city on the map to travel there, or your own city to walk into it.</em></p>
                 {% for dest_id, route in available_destinations.items() %}
                     <form method="post" action="{{ url_for('action') }}">
                         <input type="hidden" name="return_to" value="world">
@@ -270,80 +280,13 @@
         {{ caravan_display(player, max_camels, PACK_CAPACITY, caravan_capacity, sealed) }}
 
         <h4>Souq</h4>
-        <table>
-            <tr><th>Good</th><th>Buy</th><th>Sell</th><th>Price</th><th>Have</th></tr>
-            {% for item, prices in market.items() %}
-                <tr>
-                    <td>{{ item }}</td>
-                    <td>{% if prices.buy is none %}–{% else %}{{ prices.buy | money }}{% endif %}</td>
-                    <td>{{ prices.sell | money }}</td>
-                    <td>{{ trend(prices) }}</td>
-                    <td>{{ player.trade_inventory.get(item, 0) + player.caravan.cargo.get(item, 0) }}</td>
-                </tr>
-            {% endfor %}
-        </table>
-        <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
-            <input type="hidden" name="return_to" value="world">
-            {{ select("item_name", market.keys() | list) }}
-            <input type="number" name="quantity" value="1" min="1" style="width:50px">
-            <button type="submit" name="action" value="Buy">Buy</button>
-            <button type="submit" name="action" value="BuyMax" title="As much as you can carry and afford">Buy max</button>
-            <button type="submit" name="action" value="Sell">Sell</button>
-        </form>
-        <form method="post" action="{{ url_for('action') }}">
-            <input type="hidden" name="return_to" value="world">
-            <button type="submit" name="action" value="SellAll">Sell all goods</button>
-        </form>
-        <p><a href="{{ url_for('market') }}">Full souq and training →</a></p>
+        {% set return_to = "world" %}
+        {% include "_souq.html" %}
+        <p><a href="{{ url_for('city') }}">Walk into {{ MAP[player.city].name }} →</a></p>
 
         {% include "_contracts.html" %}
-
-        <details class="fold" id="fold-board">
-        <summary>Notice board ({{ notice_board | length }} offer{{ "s" if notice_board | length != 1 }})</summary>
-        {% for offer in notice_board %}
-            <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
-                <input type="hidden" name="return_to" value="world">
-                <input type="hidden" name="item_name" value="{{ offer.offer_id }}">
-                {{ offer.text }}: {{ offer.reward | money }}, {{ offer.days }} days.
-                {% if offer.missing %}<em>{{ offer.missing }}</em>
-                {% else %}<button type="submit" name="action" value="TakeContract">Take</button>{% endif %}
-            </form>
-        {% else %}
-            <p>Nothing new right now.</p>
-        {% endfor %}
-        </details>
-
-        {% if not player.travel.encounter %}
-            <details class="fold" id="fold-fight">
-            <summary>Fight</summary>
-            <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
-                <input type="hidden" name="return_to" value="world">
-                <input type="hidden" name="action" value="Fight">
-                {{ select("item_name", [("", "Random enemy")] + enemies) }}
-                <button type="submit">Fight!</button>
-            </form>
-            </details>
-        {% endif %}
-
-        <h4>Rest and healing</h4>
-        <form method="post" action="{{ url_for('action') }}">
-            <input type="hidden" name="return_to" value="world">
-            <button type="submit" name="action" value="Rest">Caravanserai ({{ rest_cost | money }}, half health)</button>
-            <button type="submit" name="action" value="Visit Healer">Hakim ({{ healer_cost | money }}, full health)</button>
-        </form>
     {% endif %}
 </aside>
-<script>
-    // Folded sections stay as you left them, also after an action reloads the page.
-    document.querySelectorAll("details.fold").forEach(function (section) {
-        try {
-            section.open = localStorage.getItem(section.id) === "open";
-            section.addEventListener("toggle", function () {
-                localStorage.setItem(section.id, section.open ? "open" : "closed");
-            });
-        } catch (error) { /* no storage: the sections just start closed */ }
-    });
-</script>
 </div>
 
 {% endblock %}

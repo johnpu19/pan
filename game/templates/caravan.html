@@ -39,7 +39,7 @@
     </div>
 
     {% if not player.travel.active %}
-        <p>Camels are bought and sold at the <a href="{{ url_for('city', place='inn') }}">caravanserai</a>.</p>
+        <p>{% if warehouse %}In the warehouse in Aleppo: {{ warehouse }}. {% endif %}Camels are bought and sold at the <a href="{{ url_for('city', place='inn') }}">caravanserai</a>.</p>
     {% endif %}
 
     <div class="section">

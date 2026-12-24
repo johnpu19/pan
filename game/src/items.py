@@ -1,5 +1,9 @@
 import uuid
 
+# A sharpened weapon hits harder for its next fights, see activities.sharpen.
+SHARP_DAMAGE = 2
+SHARP_FIGHTS = 3
+
 ITEM_TEMPLATES = {
     "iron_scimitar": {
     "template_id": "iron_scimitar",

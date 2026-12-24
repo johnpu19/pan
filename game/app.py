@@ -18,10 +18,14 @@ from src.actions import (
 )
 from src.activities import (
     ALMS_COST,
+    GUIDE_COST,
     HAMMAM_COST,
     HAMMAM_HEALTH,
     LIBRARY_CITY,
     ROUND_COST,
+    SHARPEN_COST,
+    TOLL_SHARE,
+    haggle_chance,
 )
 from src.bandits import living_bandits
 from src.caravan import (
@@ -33,6 +37,7 @@ from src.caravan import (
     caravan_cargo_total,
     caravan_free_space,
     describe_goods,
+    goods_owned,
     pack_free_space,
     pack_total,
     sealed_in_pack,
@@ -48,11 +53,11 @@ from src.contracts import (
     settle,
     with_lines,
 )
-from src.data import SPECIALTIES
+from src.data import ALL_GOODS, GOODS, SPECIALTIES
 from src.encounters import flee_chance
 from src.enemies import CITY_ENEMIES
 from src.inventory_service import loot
-from src.items import ITEM_TEMPLATES
+from src.items import ITEM_TEMPLATES, SHARP_DAMAGE, SHARP_FIGHTS
 from src.levels import ESCORT_LEVEL, MAX_LEVEL, max_camels, xp_needed
 from src.map import MAP
 from src.money import format_money
@@ -77,7 +82,14 @@ from src.storage import (
     write_save,
 )
 from src.travel import escort_cost, get_available_destinations
-from src.utils import compute_total_stats, get_market, get_trade_bonus
+from src.utils import (
+    HAGGLE_PERCENT,
+    compute_total_stats,
+    equipped_weapon,
+    get_market,
+    get_trade_bonus,
+)
+from src.warehouse import WAREHOUSE_CAPACITY, WAREHOUSE_COST, warehouse_goods
 from src.world import get_rep, recent_events, recent_road_events, rep_tier, road_id
 
 PAGES = ("character", "world", "city", "caravan")
@@ -341,6 +353,7 @@ def caravan():
         CAMEL_CAPACITY=lambda player: CAMEL_CAPACITY,
         caravan_free_space=caravan_free_space,
         pack_free_space=pack_free_space,
+        warehouse=lambda player: describe_goods(warehouse_goods(player["id"])),
     )
 
 
@@ -379,6 +392,22 @@ def city():
             if player["city"] == LIBRARY_CITY
             else []
         ),
+        SHARPEN_COST=lambda player: SHARPEN_COST,
+        SHARP_DAMAGE=lambda player: SHARP_DAMAGE,
+        SHARP_FIGHTS=lambda player: SHARP_FIGHTS,
+        weapon=equipped_weapon,
+        GOODS=lambda player: list(GOODS),
+        HAGGLE_PERCENT=lambda player: HAGGLE_PERCENT,
+        haggle_chance=haggle_chance,
+        warehouse=lambda player: warehouse_goods(player["id"]),
+        carried=lambda player: {
+            good: goods_owned(player, good) for good in ALL_GOODS if goods_owned(player, good)
+        },
+        WAREHOUSE_COST=lambda player: WAREHOUSE_COST,
+        WAREHOUSE_CAPACITY=lambda player: WAREHOUSE_CAPACITY,
+        TOLL_SHARE=lambda player: TOLL_SHARE,
+        GUIDE_COST=lambda player: GUIDE_COST,
+        bandits=lambda player: [(b["id"], b["name"]) for b in living_bandits()],
         rest_cost=rest_cost,
         healer_cost=healer_cost,
         CAMEL_BUY_PRICE=lambda player: CAMEL_BUY_PRICE,

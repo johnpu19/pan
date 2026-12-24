@@ -1,0 +1,87 @@
+{# What only this city offers, shown in its special place. Baghdad's reading room is in city.html. #}
+{% macro goods_form(action, label, goods) %}
+    {{ form_start() }}
+        <select name="item_name" aria-label="{{ label }} which good">
+            {% for good, quantity in goods.items() %}
+                <option value="{{ good }}"{% if good == last_form.get("item_name") %} selected{% endif %}>{{ good }} ({{ quantity }})</option>
+            {% endfor %}
+        </select>
+        <input type="number" name="quantity" value="1" min="1" style="width:50px" aria-label="Quantity">
+        <button type="submit" name="action" value="{{ action }}">{{ label }}</button>
+    </form>
+{% endmacro %}
+
+{% if player.city == "damascus" %}
+    <h3>Grindstone</h3>
+    {% if weapon and weapon.sharp %}
+        <p>Your {{ ITEM_TEMPLATES[weapon.template_id].name }} is sharp for {{ weapon.sharp }} more fight{{ "s" if weapon.sharp != 1 }}.</p>
+    {% endif %}
+    {% if player.visit.sharpened %}
+        <p>You have been at the grindstone on this visit.</p>
+    {% elif not weapon %}
+        <p>Equip a weapon and the smith can sharpen it.</p>
+    {% elif weapon.sharp != SHARP_FIGHTS %}
+        {{ form_start() }}
+            <div class="row"><span>Sharpen your {{ ITEM_TEMPLATES[weapon.template_id].name }} for {{ SHARPEN_COST | money }}:
+                +{{ SHARP_DAMAGE }} damage in its next {{ SHARP_FIGHTS }} fights, once per visit</span>
+                <button type="submit" name="action" value="Sharpen">Sharpen</button></div>
+        </form>
+    {% endif %}
+
+{% elif player.city == "aleppo" %}
+    <h3>Haggle</h3>
+    {% if player.visit.haggle %}
+        <p>{% if player.visit.haggle.won %}{{ player.visit.haggle.good }} sells for {{ HAGGLE_PERCENT }}% more until you leave.
+            {% else %}You haggled over {{ player.visit.haggle.good }}, but the price stays as it is.{% endif %}</p>
+    {% else %}
+        <p>Sell one good for {{ HAGGLE_PERCENT }}% more on this visit. It works {{ haggle_chance }}% of the time, and trying
+            is free, once per visit. The price never rises above what the souq asks itself.</p>
+        {{ form_start() }}
+            {{ select("item_name", GOODS) }}
+            <button type="submit" name="action" value="Haggle">Haggle</button>
+        </form>
+    {% endif %}
+    <h3>Warehouse {{ warehouse.values() | sum }}/{{ WAREHOUSE_CAPACITY }}</h3>
+    <p>Safe from robbers, for as long as you like.
+        {% if player.visit.warehouse %}You have paid for this visit.
+        {% else %}Storing costs {{ WAREHOUSE_COST | money }} per visit.{% endif %} Taking out is free.</p>
+    {% if carried %}{{ goods_form("WarehouseStore", "Store", carried) }}{% endif %}
+    {% if warehouse %}{{ goods_form("WarehouseTake", "Take", warehouse) }}{% endif %}
+
+{% elif player.city == "mosul" %}
+    <h3>Frontier tavern</h3>
+    {% if player.visit.tavern %}
+        <p>{{ player.visit.tavern }}</p>
+    {% elif bandits %}
+        <p>Ask about one bandit per visit.</p>
+        {{ form_start() }}
+            {{ select("item_name", bandits) }}
+            <button type="submit" name="action" value="AskBandit">Ask around</button>
+        </form>
+    {% endif %}
+    {% if player.visit.guide %}
+        <p>Your guide is ready for the {{ MAP[player.city].connections[player.visit.guide].route_name }}: 1 less danger.</p>
+    {% else %}
+        <p>A guide makes your next journey on one road 1 step less dangerous, for {{ GUIDE_COST | money }}.</p>
+        {{ form_start() }}
+            <select name="item_name" aria-label="Guide to">
+                {% for dest_id, route in available_destinations.items() if route.danger > 1 %}
+                    <option value="{{ dest_id }}">{{ MAP[dest_id].name }}, danger {{ route.danger }}</option>
+                {% endfor %}
+            </select>
+            <button type="submit" name="action" value="HireGuide">Hire a guide</button>
+        </form>
+    {% endif %}
+    <h3>Bridge toll</h3>
+    {% if player.visit.toll == "won" %}
+        <p>You talked the toll down on this visit.</p>
+    {% elif player.visit.toll %}
+        <p>You tried on this visit, but the toll stayed as it is.</p>
+    {% else %}
+        {{ form_start() }}
+            <div class="row"><span>Haggle for the waiting merchants. It works {{ haggle_chance }}% of the time and earns you
+                {{ TOLL_SHARE | money }}. Trying is free, once per visit</span>
+                <button type="submit" name="action" value="BridgeToll">Haggle</button></div>
+        </form>
+    {% endif %}
+{% endif %}

@@ -470,6 +470,15 @@ class EventTests(GameTest):
             self.assertEqual(event["kind"], "fight")
             self.assertEqual(event["summary"], f"Jan {verb} an Ayyar in Baghdad.")
 
+    def test_no_fights_of_your_own_while_traveling(self):
+        player = on_the_road(new_player())
+        player["travel"]["encounter"] = None
+        with patch("src.actions.fight") as fight_mock:
+            message, after = handle_action("Fight", player, "Ayyar")
+        self.assertEqual(message, "You cannot look for a fight while traveling.")
+        fight_mock.assert_not_called()
+        self.assertEqual(after, normalize_player(player))
+
     def test_road_encounters(self):
         for won in (True, False):
             with patch("src.encounters.fight", return_value=FightResult(won)):

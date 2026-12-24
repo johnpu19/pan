@@ -44,7 +44,7 @@ from .prices import move_price, percent_from_normal, trade_total
 from .stolen import pick_up_goods
 from .travel import continue_travel, start_travel
 from .utils import compute_total_stats, normal_prices
-from .world import earn_rep, event_place, record_event
+from .world import earn_rep, record_event
 
 TRAINABLE_SKILLS = ["strength", "agility", "vitality", "intellect"]
 TRAINING_COST_STEP = 30
@@ -66,6 +66,7 @@ CITY_ONLY_ACTIONS = {
     "Rest": "rest at a caravanserai",
     "Visit Healer": "visit a hakim",
     "Train": "train",
+    "Fight": "look for a fight",
     "BuyCamel": "buy camels",
     "SellCamel": "sell camels",
 }
@@ -240,14 +241,12 @@ def city_fight(player, enemy_name):
     result = fight(player, enemy_name)
     won = result.won
     verb = "defeated" if won else "was beaten by"
-    place = f"in {MAP[player['city']]['name']}"
-    if player["travel"]["active"]:
-        place = f"on the {player['travel']['route_name']}"
     record_event(
         "fight",
-        f"{player['name']} {verb} {with_article(enemy_name)} {place}.",
+        f"{player['name']} {verb} {with_article(enemy_name)} "
+        f"in {MAP[player['city']]['name']}.",
         player_id=player["id"],
-        **event_place(player),
+        city_id=player["city"],
         data={"enemy": enemy_name, "won": won},
     )
     return fight_scene(player, result, f"{with_article(enemy_name)[0].upper()}{with_article(enemy_name)[1:]} picks a fight with you.")

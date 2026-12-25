@@ -13,7 +13,8 @@ right and the text is the original idea.
 
 Also built, from later requests: moving prices, named bandits and stolen goods,
 saves with a start screen, the city maps, the people in `game/people.toml`, the
-campfire in `game/campfire.toml`, and the journal.
+campfire in `game/campfire.toml`, the journal, and crafting with the recipes in
+`game/recipes.toml`.
 
 ## Rules (they apply to every change)
 

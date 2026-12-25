@@ -10,6 +10,7 @@ import random
 from .activities import rumours
 from .bandits import bandit_on
 from .caravanserai import at_halfway
+from .herbs import give_herb
 from .items import ITEM_TEMPLATES, create_item_instance
 from .map import MAP
 from .people import DANGEROUS, PRICE, fight_facts, price_facts
@@ -20,7 +21,7 @@ SCENES_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "campfire
 
 MIN_ROAD_DAYS = 4
 KIND_WEIGHTS = {"story": 4, "stranger": 4, "quiet": 4, "strange": 1}
-EFFECTS = ("rumour", "standing", "item")
+EFFECTS = ("rumour", "standing", "item", "herb")
 CHOICES = (0, 2, 3)
 
 ALWAYS = {"name", "road", "from", "to", "danger"}
@@ -264,6 +265,8 @@ def _apply(player, part):
         return [_dice.choice(_dice.choice(list(rumours(player).values())))]
     if effect == "standing":
         return earn_rep(player, player["travel"]["to"], 1)
+    if effect == "herb":
+        return [give_herb(player)]
     if effect == "item":
         item = create_item_instance(ITEMS[part["item"].lower()])
         player["owned_items"][item["instance_id"]] = item

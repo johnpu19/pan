@@ -1,8 +1,8 @@
-"""Reading recipes.toml. What is made with the recipes is in crafting.py."""
+"""Reading recipes.toml. Gear is made in crafting.py, remedies in herbs.py."""
 
 import os
 
-from .data import MATERIALS
+from .data import HERBS, MATERIALS
 from .items import ITEM_TEMPLATES
 from .map import MAP
 from .text_files import is_text, load
@@ -12,6 +12,16 @@ RECIPES_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "recipes
 MAX_INGREDIENTS = 3
 MAX_OF_EACH = 50
 WORKSHOPS = ("damascus", "aleppo")  # the bladesmith and the khan
+MAX_HEAL = 60  # percent of full health
+
+# What a remedy can do. All but healing work by themselves when they are needed.
+REMEDY_EFFECTS = {
+    "heal": "gives back {heals}% of your health",
+    "scorpion": "saves you from one scorpion sting",
+    "samum": "saves you from one samum",
+    "dunes": "saves you from getting lost once",
+}
+
 CATEGORIES = {"weapon": "weapon", "chest": "armor", "head": "armor"}
 
 
@@ -36,27 +46,40 @@ def _points(stats):
 
 
 def load_recipes():
-    """Returns (recipes, problems)."""
-    return load(RECIPES_FILE, _check)
+    """Returns (recipes for gear, problems in the whole file)."""
+    entries, problems = load(RECIPES_FILE, _check)
+    return [entry for entry in entries if "slot" in entry], problems
+
+
+def load_remedies():
+    """Returns (remedies, problems in the whole file)."""
+    entries, problems = load(RECIPES_FILE, _check)
+    return [entry for entry in entries if "effect" in entry], problems
 
 
 def _check(data):
-    entries = data.get("recipe", [])
-    if not isinstance(entries, list):
-        return [], ["Write [[recipe]] with two square brackets on each side."]
+    gear, wrong_gear = _check_kind(data, "recipe", _recipe_problem, _recipe)
+    remedies, wrong_remedies = _check_kind(data, "remedy", _remedy_problem, _remedy)
+    return gear + remedies, wrong_gear + wrong_remedies
 
-    recipes, problems = [], []
+
+def _check_kind(data, kind, find_problem, read):
+    entries = data.get(kind, [])
+    if not isinstance(entries, list):
+        return [], [f"Write [[{kind}]] with two square brackets on each side."]
+
+    found, problems = [], []
     for number, entry in enumerate(entries, 1):
         name = entry.get("name") if isinstance(entry, dict) else None
-        name = name if is_text(name) else f"Recipe {number}"
-        wrong = _recipe_problem(entry)
-        if not wrong and name in {recipe["name"] for recipe in recipes}:
-            wrong = "there are two recipes with this name."
+        name = name.strip() if is_text(name) else f"{kind.capitalize()} {number}"
+        wrong = find_problem(entry)
+        if not wrong and name in {other["name"] for other in found}:
+            wrong = f"there are two with this name under [[{kind}]]."
         if wrong:
             problems.append(f"{name}: {wrong}")
         else:
-            recipes.append(_recipe(entry))
-    return recipes, problems
+            found.append(read(entry))
+    return found, problems
 
 
 def _is_count(value, highest):
@@ -74,12 +97,12 @@ def _recipe_problem(entry):
         return f"made_in must be {cities}."
     if entry["slot"] not in CATEGORIES:
         return f"the slot must be one of {', '.join(CATEGORIES)}."
-    return _needs_problem(entry.get("needs"), MATERIALS) or _stats_problem(entry)
+    return _needs_problem(entry.get("needs"), list(MATERIALS)) or _stats_problem(entry)
 
 
 def _needs_problem(needs, allowed):
     if not isinstance(needs, dict) or not needs:
-        return "it needs ingredients, written as needs = { Iron = 2 }."
+        return f'it needs ingredients, written as needs = {{ "{allowed[0]}" = 2 }}.'
     if len(needs) > MAX_INGREDIENTS:
         return f"it can have at most {MAX_INGREDIENTS} ingredients."
     for ingredient, quantity in needs.items():
@@ -128,4 +151,34 @@ def _recipe(entry):
         "slot": entry["slot"],
         "needs": entry["needs"],
         "base_stats": stats,
+    }
+
+
+# ── Remedies ──
+
+
+def _remedy_problem(entry):
+    if not isinstance(entry, dict):
+        return "write it as [[remedy]]."
+    for key in ("name", "effect"):
+        if not is_text(entry.get(key)):
+            return f'it needs a {key}, written as {key} = "...".'
+    if entry["effect"] not in REMEDY_EFFECTS:
+        return f"the effect must be one of {', '.join(REMEDY_EFFECTS)}."
+    if entry["effect"] == "heal":
+        if not _is_count(entry.get("heals"), MAX_HEAL):
+            return f"it needs heals = 30, or another number from 1 to {MAX_HEAL}."
+    elif "heals" in entry:
+        return 'only effect = "heal" can have heals.'
+    return _needs_problem(entry.get("needs"), HERBS)
+
+
+def _remedy(entry):
+    heals = entry.get("heals", 0)
+    return {
+        "name": entry["name"].strip(),
+        "effect": entry["effect"],
+        "heals": heals,
+        "text": REMEDY_EFFECTS[entry["effect"]].format(heals=heals),
+        "needs": entry["needs"],
     }

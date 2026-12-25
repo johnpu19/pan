@@ -1,4 +1,4 @@
-# What can be made. Edit this file, save it, and it counts right away. If
+# What can be made: gear first, remedies at the end. Edit this file, save it, and it counts right away. If
 # something is wrong in here, the page where you make things says what to fix,
 # and every recipe that is right still works. Gear that was already made keeps
 # its own numbers.
@@ -99,3 +99,45 @@ made_in = "Aleppo"
 slot = "head"
 needs = { Cloth = 9 }
 stats = { intellect = 3 }
+
+
+# ── Remedies: the hakim in Baghdad, or your own Workshop ─────────────────
+#
+# A remedy needs:
+#   name      must be unique
+#   needs     1 to 3 herbs: "Black Seed", Camomile, "Damask Rose", Liquorice,
+#             "Wild Thyme", Wormwood. Names with a space need the quotes.
+#   effect    heal       with heals = 30: the percent of health it gives back, up to 60
+#             scorpion   saves you from one scorpion sting
+#             samum      saves you from one samum
+#             dunes      saves you from getting lost once
+#
+# A healing remedy is taken by hand, never during a fight. The others work by
+# themselves when they are needed. Nobody can carry more than three.
+
+[[remedy]]
+name = "Black Seed Syrup"
+needs = { "Black Seed" = 2 }
+effect = "heal"
+heals = 30
+
+[[remedy]]
+name = "Traveller's Theriac"
+needs = { "Black Seed" = 1, Liquorice = 1, "Wild Thyme" = 1 }
+effect = "heal"
+heals = 60
+
+[[remedy]]
+name = "Scorpion Salve"
+needs = { "Wild Thyme" = 1, "Black Seed" = 1 }
+effect = "scorpion"
+
+[[remedy]]
+name = "Cooling Veil"
+needs = { Camomile = 1, Liquorice = 1 }
+effect = "samum"
+
+[[remedy]]
+name = "Clear-Eye Drops"
+needs = { Camomile = 1, Wormwood = 1 }
+effect = "dunes"

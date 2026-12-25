@@ -59,6 +59,12 @@ from src.crafting import BONUSES, breaks_into, recipes_here
 from src.data import ALL_GOODS, GOODS, MATERIALS, SPECIALTIES
 from src.encounters import flee_chance
 from src.enemies import CITY_ENEMIES
+from src.herbs import (
+    MAX_REMEDIES,
+    PERFUME_HERBS,
+    herb_cost,
+    remedies_here,
+)
 from src.inventory_service import loot
 from src.items import (
     SHARP_DAMAGE,
@@ -318,15 +324,20 @@ def character():
         "character",
         loot=loot,
         breaks_into=lambda player: breaks_into,
+        MAX_REMEDIES=lambda player: MAX_REMEDIES,
     )
 
 
-# What _crafting.html needs, in a city and in the player's own Workshop.
+# What _crafting.html and _remedies.html need, in a city and in the player's own Workshop.
 CRAFTING = {
     "recipes": recipes_here,
     "recipe_problems": lambda player: load_recipes()[1],
     "BONUSES": lambda player: BONUSES,
     "MAX_NAME_LENGTH": lambda player: MAX_NAME_LENGTH,
+    "remedies": remedies_here,
+    "herb_cost": herb_cost,
+    "MAX_REMEDIES": lambda player: MAX_REMEDIES,
+    "PERFUME_HERBS": lambda player: PERFUME_HERBS,
 }
 
 

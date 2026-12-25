@@ -5,7 +5,7 @@ cost, and breaking it down gives back half of them at most.
 """
 
 from .caravan import describe_goods
-from .caravanserai import inn_here
+from .caravanserai import has_workshop
 from .data import MATERIALS
 from .enemies import with_article
 from .items import (
@@ -93,15 +93,10 @@ def break_down(player, instance_id):
 # ── Making things ──
 
 
-def _in_workshop(player):
-    inn = inn_here(player)
-    return inn is not None and "Workshop" in inn["rooms"]
-
-
 def recipes_here(player):
     """The recipes that can be made where the player is, with what is missing."""
     if player["travel"]["active"]:
-        recipes = load_recipes()[0] if _in_workshop(player) else []
+        recipes = load_recipes()[0] if has_workshop(player) else []
     else:
         recipes = [r for r in load_recipes()[0] if r["made_in"] == player["city"]]
     return [{**recipe, "missing": _missing(player, recipe)} for recipe in recipes]

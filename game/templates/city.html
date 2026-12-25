@@ -121,6 +121,8 @@
                     <button type="submit" name="action" value="Hammam">Bathe</button></div>
             {% endif %}
         </form>
+        {% set return_to = "city" %}
+        {% include "_remedies.html" %}
         <h3>Camels: {{ player.caravan.camels }} of {{ max_camels }}</h3>
         {{ form_start() }}
             <p>Buy for {{ CAMEL_BUY_PRICE | money }}, sell for {{ CAMEL_SELL_PRICE | money }}.

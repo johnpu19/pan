@@ -135,6 +135,12 @@
         <h3>Materials</h3>
         <p>{% for material, quantity in player.materials.items() %}{{ quantity }} {{ material }}{% if not loop.last %}, {% endif %}{% endfor %}.
             They weigh nothing, and robbers ignore them.</p>
+        <h3>Herbs</h3>
+        <p>{% for herb, quantity in player.herbs.items() if quantity %}{{ quantity }} {{ herb }}{% if not loop.last %}, {% endif %}{% else %}None yet. You find them on the road{% endfor %}.
+            The hakim in Baghdad makes remedies and perfume from them.</p>
+        <h3>Remedies {{ player.remedies | length }}/{{ MAX_REMEDIES }}</h3>
+        {% set return_to = "character" %}
+        {% include "_remedy_bag.html" %}
     </div>
 
 {% endblock %}

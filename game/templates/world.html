@@ -273,6 +273,11 @@
                 <button type="submit" name="action" value="MakeCamp">Stop for the night (optional)</button>
             </form>
         {% endif %}
+        {% if player.remedies and not player.travel.encounter %}
+            <h4>Remedies</h4>
+            {% set return_to = "world" %}
+            {% include "_remedy_bag.html" %}
+        {% endif %}
         {% set home = [player.travel.from, player.travel.to] | sort | join("-") %}
         {% if home in bandits and not player.travel.encounter and not player.travel.hunted %}
             <form method="post" action="{{ url_for('action') }}">

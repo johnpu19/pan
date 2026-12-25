@@ -1,0 +1,12 @@
+{# The remedies the player carries. Set `return_to` before including it. #}
+{% for remedy in player.remedies %}
+    <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
+        <input type="hidden" name="return_to" value="{{ return_to }}">
+        <input type="hidden" name="item_name" value="{{ remedy.name }}">
+        <div class="row"><span><strong>{{ remedy.name }}</strong>: {{ remedy.text }}</span>
+            {% if remedy.effect == "heal" %}<button type="submit" name="action" value="UseRemedy">Take it</button>{% endif %}
+            {% if return_to == "character" %}<button type="submit" name="action" value="DiscardRemedy">Pour away</button>{% endif %}</div>
+    </form>
+{% else %}
+    <p>None.</p>
+{% endfor %}

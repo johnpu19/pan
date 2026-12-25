@@ -44,6 +44,7 @@ from .crafting import break_down, buy_material, craft
 from .data import SPECIALTIES
 from .encounters import hunt, resolve_encounter
 from .enemies import CITY_ENEMIES, with_article
+from .herbs import discard_remedy, make_perfume, make_remedy, use_remedy
 from .inventory_service import (
     drop_item,
     equip_item,
@@ -179,7 +180,7 @@ def buy_goods(player, item_name, quantity):
         return f"You only have room for {space} more unit(s). Camels carry more."
 
     if prices[item_name]["buy"] is None:
-        return f"No souq sells {item_name}. They are made in a caravanserai."
+        return f"No souq sells {item_name}. It is made by hand."
 
     total_price = trade_total(
         player["city"], item_name, prices[item_name]["buy"], quantity
@@ -440,6 +441,14 @@ def _perform(action, player, item_name, quantity, destination, bonus, gear_name)
         return buy_material(player, item_name, quantity)
     if action == "Craft":
         return craft(player, item_name, bonus, gear_name)
+    if action == "MakeRemedy":
+        return make_remedy(player, item_name)
+    if action == "MakePerfume":
+        return make_perfume(player, quantity)
+    if action == "UseRemedy":
+        return use_remedy(player, item_name)
+    if action == "DiscardRemedy":
+        return discard_remedy(player, item_name)
     if action == "BreakDown":
         return break_down(player, item_name)
 

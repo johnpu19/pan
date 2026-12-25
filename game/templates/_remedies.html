@@ -1,0 +1,34 @@
+{# Remedies and perfume that can be made here. Set `return_to` before including it. #}
+{% if herb_cost is not none %}
+    <details{% if last_form.get("herbs") %} open{% endif %}>
+        <summary>Remedies and perfume</summary>
+        {% if recipe_problems %}
+            <p><strong>Something in recipes.toml needs fixing:</strong> {{ recipe_problems | join(" ") }}</p>
+        {% endif %}
+        <p>Herbs: {% for herb, quantity in player.herbs.items() if quantity %}{{ quantity }} {{ herb }}{% if not loop.last %}, {% endif %}{% else %}none yet, you find them on the road{% endfor %}.
+            You carry {{ player.remedies | length }} of {{ MAX_REMEDIES }} remedies.
+            {% if herb_cost %}The hakim asks {{ herb_cost | money }} each.{% endif %}</p>
+        <ul>
+            {% for remedy in remedies %}
+                <li><strong>{{ remedy.name }}</strong> {{ remedy.text }}.
+                    Needs {{ describe_goods(remedy.needs) }}{% if not remedy.missing %} ✓{% endif %}</li>
+            {% endfor %}
+        </ul>
+        {% if remedies %}
+        <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
+            <input type="hidden" name="return_to" value="{{ return_to }}">
+            <input type="hidden" name="place" value="{{ place or '' }}">
+            <input type="hidden" name="herbs" value="1">
+            {{ select("item_name", remedies | map(attribute="name") | list) }}
+            <button type="submit" name="action" value="MakeRemedy">Make it</button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ url_for('action') }}" class="inline-buttons">
+            <input type="hidden" name="return_to" value="{{ return_to }}">
+            <input type="hidden" name="place" value="{{ place or '' }}">
+            <input type="hidden" name="herbs" value="1">
+            <input type="number" name="quantity" value="1" min="1" style="width:50px" aria-label="Perfume to make">
+            <button type="submit" name="action" value="MakePerfume">Make Perfume ({{ describe_goods(PERFUME_HERBS) }} each)</button>
+        </form>
+    </details>
+{% endif %}

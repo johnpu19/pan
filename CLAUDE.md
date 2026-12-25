@@ -36,7 +36,7 @@ In `src/`:
 - `travel.py`, `travel_events.py`, `encounters.py`, `combat.py`: journeys and fights
 - `bandits.py`, `stolen.py`, `contracts.py`: named bandits, stolen goods, notice board
 - `caravan.py`, `inventory_service.py`, `warehouse.py`: cargo, items, storage in Aleppo
-- `crafting.py`, `recipes.py`: materials and own gear; reading `recipes.toml`
+- `crafting.py`, `herbs.py`, `recipes.py`: own gear; remedies; reading `recipes.toml`
 - `caravanserai.py`, `rooms.py`: the player's inn; `activities.py`: things to do in a city
 - `people.py`, `campfire.py`, `text_files.py`: read and use the two `.toml` files
 - `journal.py`: events as a story; `city_art.py`, `camp_art.py`: SVG; `tests.py`: all tests

@@ -13,8 +13,8 @@ right and the text is the original idea.
 
 Also built, from later requests: moving prices, named bandits and stolen goods,
 saves with a start screen, the city maps, the people in `game/people.toml`, the
-campfire in `game/campfire.toml`, the journal, and crafting with the recipes in
-`game/recipes.toml`.
+campfire in `game/campfire.toml`, the journal, and crafting, herbs and
+remedies with the recipes in `game/recipes.toml`. Perfume (3D) is made from herbs.
 
 ## Rules (they apply to every change)
 

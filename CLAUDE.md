@@ -52,3 +52,24 @@ In `src/`:
 - `events` is append-only. No background jobs. Old saves must keep loading.
 - Every new rule gets a test. Before reporting: the full suite, a random simulation of a
   few thousand actions, and a look at changed pages at desktop and phone width.
+
+## Where we are (2026-12-25)
+Crafting, herbs and artifacts are merged into `main` and pushed. The owner is playing
+them now. Prices and find chances are first guesses, to be tuned from what feels off:
+- `data.py`: material prices, Perfume; `crafting.py`: what loot breaks into
+- `herbs.py`: `HERB_CHANCE`, `HAKIM_COST`; `artifacts.py`: `CHANCES`, `VALUE`; `ruins.py`: `FINDS`
+
+Decisions to keep:
+- Materials have one fixed price and cannot be sold back. Crafted gear sells for half its
+  materials and breaks down into at most half, so crafting never makes a profit.
+- A recipe can at most match the best loot for its slot; `recipes.py` checks the file.
+- Crafted gear, remedies and artifacts are copies inside the save, so editing a `.toml`
+  never changes or breaks what a player owns. Use `item_template(item)`, not `get_template`.
+- Artifacts never touch combat and cannot be swapped while robbers block the road.
+- "Sell all loot" sells only ordinary loot, never crafted gear or artifacts.
+- Chance finds roll their own `_dice`, so they never change other rolls in the tests.
+
+Ideas not started, only when the owner asks (details in `NEXT.md`): things to buy such as
+a well, a poet, camel breeds and titles (3D); what standing unlocks, with a black market
+(3C); city moods (3A); escort and message contracts (3F); Baghdad's bookseller (3E).
+Town houses, outposts and troops (3G) are best skipped: the caravanserai covers them.

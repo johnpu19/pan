@@ -30,6 +30,7 @@
 # A scene can have an effect. All of them are small, and none is fine too:
 #   effect = "rumour"     adds one true rumour to the text
 #   effect = "standing"   +1 standing in the city you are going to
+#   effect = "herb"       one herb that grows near this road
 #   effect = "item"       with item = "Copper Ring", or another item's name
 #
 # A scene can have 2 or 3 choices instead, each with its own effect or none:
@@ -205,6 +206,21 @@ text = "While you smooth the sand for your blanket, your fingers find cloth. An 
 journal = "found an old robe folded in the sand"
 effect = "item"
 item = "Cloth Robe"
+
+
+[[scene]]
+title = "The herb gatherer's basket"
+kind = "quiet"
+text = "Someone was here before you and left in a hurry. Beside the cold ashes stands a small basket, and in it lies a bundle of herbs, still fresh."
+journal = "found a forgotten basket of herbs beside the ashes"
+effect = "herb"
+
+[[scene]]
+title = "Green between the stones"
+kind = "quiet"
+text = "While you look for firewood, a smell stops you. Something grows here between the stones, small and stubborn. You pick a little and leave the rest."
+journal = "found something green growing between the stones"
+effect = "herb"
 
 
 # ── Something strange ────────────────────────────────────────────────────

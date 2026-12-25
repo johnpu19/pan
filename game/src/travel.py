@@ -1,6 +1,7 @@
 from .caravanserai import at_halfway, stop_at_halfway
 from .contracts import deliver_here
 from .encounters import roll_encounter
+from .herbs import find_herb
 from .levels import ESCORT_LEVEL, add_xp
 from .map import MAP
 from .money import format_money
@@ -123,5 +124,8 @@ def continue_travel(player):
         encounter_message = roll_encounter(player, travel)
         if encounter_message:
             messages.append(encounter_message)
+
+    if player["travel"]["active"] and not travel["encounter"]:
+        messages += find_herb(player)
 
     return "\n".join(messages)

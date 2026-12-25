@@ -2,6 +2,7 @@
 
 import random
 
+from .herbs import use_protection
 from .levels import add_xp
 from .money import format_money
 
@@ -16,6 +17,10 @@ def damage_player_percent(player, percent, minimum_damage=1):
 
 
 def event_scorpion_sting(player, travel):
+    remedy = use_protection(player, "scorpion")
+    if remedy:
+        return f"A scorpion stings you, but your {remedy} draws out the poison. That was the last of it."
+
     damage = damage_player_percent(player, 0.80)
 
     return (
@@ -26,6 +31,10 @@ def event_scorpion_sting(player, travel):
 
 
 def event_samum(player, travel):
+    remedy = use_protection(player, "samum")
+    if remedy:
+        return f"The samum sweeps over the road, but your {remedy} keeps you safe. That was the last of it."
+
     damage = damage_player_percent(player, 0.20)
 
     return (
@@ -36,6 +45,10 @@ def event_samum(player, travel):
 
 
 def event_lost_in_dunes(player, travel):
+    remedy = use_protection(player, "dunes")
+    if remedy:
+        return f"Sand covers the road, but with your {remedy} you still see the way. That was the last of it."
+
     old_progress = travel.get("progress", 0)
     travel["progress"] = max(0, old_progress - 1)
 

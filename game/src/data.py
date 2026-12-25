@@ -7,14 +7,17 @@ GOODS = {
     "Incense": 14,
 }
 
-# Made by players, see rooms.py. Every souq buys them, none sells them.
-CRAFTED = {"Robes": 55}
+# Made by players, see rooms.py and herbs.py. Every souq buys them, none sells them.
+CRAFTED = {"Robes": 55, "Perfume": 40}
 
 ALL_GOODS = {**GOODS, **CRAFTED}
 
 # For crafting, see crafting.py. Every souq sells them at this price and none
 # buys them back. They weigh nothing and robbers ignore them.
 MATERIALS = {"Iron": 14, "Leather": 8, "Cloth": 5}
+
+# Each grows in its own place, see herbs.py. Nobody sells them. They weigh nothing.
+HERBS = ("Black Seed", "Camomile", "Damask Rose", "Liquorice", "Wild Thyme", "Wormwood")
 
 # Every road has something worth carrying in both directions.
 SPECIALTIES = {

@@ -89,6 +89,12 @@ def inn_here(player):
     return inn if inn and inn["road_id"] == _current_road(player) else None
 
 
+def has_workshop(player):
+    """True while the player stands in their own Workshop."""
+    inn = inn_here(player)
+    return inn is not None and "Workshop" in inn["rooms"]
+
+
 def inns_on_map(player_id):
     """{road_id: {"count", "mine", "guarded", "garden"}} for every road with an inn."""
     rows = execute(
@@ -456,8 +462,7 @@ def remove_inn_room(player, room):
 
 
 def make_robes(player, quantity):
-    inn = inn_here(player)
-    if inn is None or "Workshop" not in inn["rooms"]:
+    if not has_workshop(player):
         return "You need your own Workshop to make robes."
 
     silk = quantity * SILK_PER_ROBE

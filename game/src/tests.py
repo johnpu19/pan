@@ -44,7 +44,8 @@ from .contracts import (
 from .encounters import flee_chance, roll_encounter
 from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
-from .data import CITIES, GOODS, MATERIALS, SPECIALTIES
+from .data import CITIES, GOODS, HERBS, MATERIALS, SPECIALTIES
+from .herbs import ROAD_HERBS, find_herb, herb_here, remedies_here
 from .inventory_service import item_price
 from .items import ITEM_TEMPLATES, create_item_instance, item_name, item_template
 from .journal import SENTENCES, TIER_WORDS, journal, journal_page, write_note
@@ -54,11 +55,12 @@ from .money import format_money
 from .prices import get_pressure, move_price, percent_from_normal, price_trend, trade_total
 from .people import CONDITIONS, TIERS, load_people, talk, what_is_true
 from .player import clean_name, create_new_player, load_player, normalize_player
-from .recipes import load_recipes
+from .recipes import load_recipes, load_remedies
 from .rooms import ROOMS, get_rooms, true_rumour
 from .stolen import bandit_takes, stolen_from, waiting_goods
 from .storage import data_folder, delete_save, execute, load_save, transaction, write_save
 from .utils import compute_total_stats, get_market, get_trade_bonus
+from .travel_events import event_lost_in_dunes, event_samum, event_scorpion_sting
 from .roads import (
     MAX_OFFSET,
     change_danger_offset,
@@ -1332,7 +1334,7 @@ class CraftingFileTests(GameTest):
             self.assertEqual([r["name"] for r in recipes], ["Good"], bad)
             self.assertIn(problem, " ".join(problems))
         self.file(recipe_text() + recipe_text())
-        self.assertIn("two recipes", load_recipes()[1][0])
+        self.assertIn("two with this name", load_recipes()[1][0])
         self.file("[[recipe]")
         self.assertEqual(load_recipes()[0], [])
 
@@ -1469,6 +1471,176 @@ class CraftingTests(InnTest):
     def test_old_saves_get_empty_materials(self):
         self.assertEqual(normalize_player({"gold": 5})["materials"],
                          {"Iron": 0, "Leather": 0, "Cloth": 0})
+
+
+REMEDY = """
+[[remedy]]
+name = "{name}"
+needs = {needs}
+effect = "{effect}"
+{more}
+"""
+
+
+def remedy_text(name="Good", needs='{ Camomile = 1 }', effect="samum", more=""):
+    return REMEDY.format(name=name, needs=needs, effect=effect, more=more)
+
+
+class RemedyFileTests(CraftingFileTests):
+    def test_the_shipped_recipes(self):
+        remedies, problems = load_remedies()
+        self.assertEqual(problems, [])
+        self.assertEqual(len(remedies), 5)
+        self.assertEqual({r["effect"] for r in remedies}, {"heal", "scorpion", "samum", "dunes"})
+        used = {herb for remedy in remedies for herb in remedy["needs"]}
+        self.assertEqual(used | {"Damask Rose"}, set(HERBS))  # roses are for perfume
+
+    def test_mistakes_are_explained_and_the_rest_still_works(self):
+        for bad, problem in (
+            ({"needs": "{ Iron = 1 }"}, "Iron is not one of"),
+            ({"effect": "strength"}, "effect must be one of"),
+            ({"effect": "heal"}, "needs heals"),
+            ({"effect": "heal", "more": "heals = 61"}, "from 1 to 60"),
+            ({"more": "heals = 5"}, "can have heals"),
+        ):
+            self.file(remedy_text() + remedy_text("Bad", **bad) + recipe_text())
+            remedies, problems = load_remedies()
+            self.assertEqual([r["name"] for r in remedies], ["Good"], bad)
+            self.assertIn(problem, " ".join(problems))
+            self.assertEqual([r["name"] for r in load_recipes()[0]], ["Good"])
+
+
+class HerbTests(InnTest):
+    def setUp(self):
+        super().setUp()
+        self.healer = new_player()
+        self.healer["herbs"] = {herb: 20 for herb in HERBS}
+
+    def do(self, action, item_name=None, **more):
+        message, self.healer = handle_action(action, self.healer, item_name, **more)
+        return message
+
+    def travelling(self, start="baghdad", end="mosul", progress=1):
+        self.healer = on_the_road(self.healer)
+        self.healer["travel"].update(
+            {"from": start, "to": end, "progress": progress, "encounter": None,
+             "distance": MAP[start]["connections"][end]["distance"]})
+        return self.healer["travel"]
+
+    def test_every_herb_has_its_own_place(self):
+        found = {}
+        for start, data in MAP.items():
+            for end, route in data["connections"].items():
+                for day in range(1, route["distance"]):
+                    herb = herb_here(self.travelling(start, end, day))
+                    found.setdefault(herb, set()).add(road_id(start, end))
+        self.assertEqual(set(found), set(HERBS))
+        self.assertTrue(all(len(roads) == 1 for roads in found.values()))
+        self.assertEqual(len(ROAD_HERBS), 4)
+        for start, end in (("baghdad", "damascus"), ("damascus", "baghdad")):
+            herbs = [herb_here(self.travelling(start, end, day)) for day in (1, 4)]
+            self.assertEqual(set(herbs), {"Camomile", "Damask Rose"})
+            self.assertEqual(herbs[0] == "Camomile", start == "baghdad")
+
+    def test_at_most_two_per_journey(self):
+        self.travelling()
+        with patch("src.herbs._dice.randint", return_value=1):
+            lines = [find_herb(self.healer) for _ in range(5)]
+        self.assertEqual([len(found) for found in lines], [1, 1, 0, 0, 0])
+        self.assertEqual(self.healer["herbs"]["Black Seed"], 22)
+
+    def test_found_while_travelling_but_not_on_arrival(self):
+        self.healer["city"] = "baghdad"
+        self.do("Travel", destination="mosul")
+        with quiet_road(), patch("src.travel.roll_encounter", return_value=None), \
+                patch("src.herbs._dice.randint", return_value=1):
+            messages = [self.do("Continue Travel") for _ in range(3)]
+        self.assertEqual(["Black Seed" in m for m in messages], [True, True, False])
+        self.assertEqual(self.healer["travel"]["herbs_found"], 0)
+
+    def test_making_remedies_with_the_hakim(self):
+        self.assertIn("You now carry Black Seed Syrup", self.do("MakeRemedy", "Black Seed Syrup"))
+        self.assertEqual((self.healer["gold"], self.healer["herbs"]["Black Seed"]), (95, 18))
+        self.do("MakeRemedy", "Scorpion Salve")
+        self.do("MakeRemedy", "Cooling Veil")
+        before = (self.healer["gold"], dict(self.healer["herbs"]))
+        self.assertIn("already carry 3", self.do("MakeRemedy", "Cooling Veil"))
+        self.assertEqual((self.healer["gold"], self.healer["herbs"]), before)
+        self.assertIn("pour away", self.do("DiscardRemedy", "Cooling Veil"))
+        self.assertEqual(len(self.healer["remedies"]), 2)
+        self.healer["gold"] = 4
+        self.assertIn("hakim asks 5 dirhams", self.do("MakeRemedy", "Cooling Veil"))
+        self.healer["herbs"]["Camomile"] = 0
+        self.assertIn("still need 1 Camomile", self.do("MakeRemedy", "Cooling Veil"))
+
+    def test_where_remedies_are_made(self):
+        for city in MAP:
+            self.healer["city"] = city
+            self.assertEqual(bool(remedies_here(self.healer)), city == "baghdad")
+        self.assertIn("cannot make that here", self.do("MakeRemedy", "Cooling Veil"))
+        self.assertIn("hakim in Baghdad", self.do("MakePerfume"))
+
+    def test_the_workshop_makes_them_for_free(self):
+        self.act("BuildInn")
+        change_rep("a", "mosul", 85)
+        self.player.update(level=8, gold=10_000)
+        self.act("BuildRoom", "Workshop")
+        self.player["herbs"]["Black Seed"] = 2
+        gold = self.player["gold"]
+        self.assertIn("You now carry", self.act("MakeRemedy", "Black Seed Syrup"))
+        self.assertEqual(self.player["gold"], gold)
+
+    def test_healing_by_hand(self):
+        self.do("MakeRemedy", "Black Seed Syrup")
+        self.assertIn("full health", self.do("UseRemedy", "Black Seed Syrup"))
+        self.healer["current_health"] = 10
+        stats = compute_total_stats(self.healer)
+        self.assertIn("Health: 40 / 100", self.do("UseRemedy", "Black Seed Syrup"))
+        self.assertEqual(compute_total_stats(self.healer), stats)
+        self.assertEqual(self.healer["remedies"], [])
+        self.assertIn("no such remedy", self.do("UseRemedy", "Black Seed Syrup"))
+
+    def test_nothing_is_used_while_someone_blocks_the_road(self):
+        self.do("MakeRemedy", "Black Seed Syrup")
+        self.healer["current_health"] = 10
+        self.healer = on_the_road(self.healer)
+        self.assertIn("Deal with them first", self.do("UseRemedy", "Black Seed Syrup"))
+        self.assertEqual((self.healer["current_health"], len(self.healer["remedies"])), (10, 1))
+
+    def test_protection_works_once_and_by_itself(self):
+        for name, event in (("Scorpion Salve", event_scorpion_sting),
+                            ("Cooling Veil", event_samum),
+                            ("Clear-Eye Drops", event_lost_in_dunes)):
+            self.healer["travel"]["active"] = False
+            self.do("MakeRemedy", name)
+            self.healer["current_health"] = 50
+            self.assertIn("by itself", self.do("UseRemedy", name))
+            travel = self.travelling(progress=2)
+            self.assertIn(name, event(self.healer, travel))
+            self.assertEqual((self.healer["current_health"], travel["progress"]), (50, 2))
+            self.assertEqual(self.healer["remedies"], [])
+            event(self.healer, travel)
+            self.assertNotEqual((self.healer["current_health"], travel["progress"]), (50, 2))
+
+    def test_a_remedy_outlives_its_recipe(self):
+        self.do("MakeRemedy", "Black Seed Syrup")
+        self.healer["current_health"] = 10
+        with patch("src.herbs.load_remedies", return_value=([], [])):
+            self.assertIn("Health: 40", self.do("UseRemedy", "Black Seed Syrup"))
+
+    def test_perfume_is_a_trade_good_no_souq_sells(self):
+        self.assertIn("make 3 Perfume", self.do("MakePerfume", quantity=3))
+        self.assertEqual((self.healer["gold"], self.healer["herbs"]["Damask Rose"]), (85, 14))
+        self.assertIn("No souq sells Perfume", self.do("Buy", "Perfume"))
+        self.assertIn("Sold 3 Perfume", self.do("Sell", "Perfume", quantity=3))
+        self.assertIn("still need", self.do("MakePerfume", quantity=8))
+        self.healer["trade_inventory"]["Dates"] = 9
+        self.assertIn("room for 1", self.do("MakePerfume", quantity=2))
+
+    def test_old_saves_get_an_empty_bag(self):
+        player = normalize_player({"travel": {"active": True, "from": "baghdad", "to": "mosul"}})
+        self.assertEqual((sum(player["herbs"].values()), player["remedies"]), (0, []))
+        self.assertEqual(player["travel"]["herbs_found"], 0)
 
 
 def put_bandit(road="baghdad-mosul", trait="Tough", name="Zahir the Grey"):
@@ -2668,7 +2840,7 @@ class CampfireFileTests(CampTest):
     def test_the_shipped_scenes(self):
         scenes, problems = load_scenes()
         self.assertEqual(problems, [])
-        self.assertEqual(len(scenes), 15)
+        self.assertEqual(len(scenes), 17)
         self.assertEqual({s["kind"] for s in scenes}, set(KIND_WEIGHTS))
         for scene in scenes:
             self.assertEqual(len(scene.get("choice", [])) in (2, 3), scene["kind"] == "stranger")
@@ -2679,7 +2851,7 @@ class CampfireFileTests(CampTest):
         everything = {when: dict.fromkeys(words, "X") for when, words in CAMP_CONDITIONS.items()}
         for facts in (everything, {"any": {}}):
             self.player["campfires_seen"] = []
-            for _ in range(15):
+            for _ in range(17):
                 with patch("src.campfire._facts", return_value=facts):
                     camp = self.camp()
                 for text in [camp["text"], camp["journal"]] + [
@@ -2770,7 +2942,7 @@ class CampfireTests(CampTest):
         titles = {scene["title"] for scene in load_scenes()[0]}
         last = None
         for _ in range(4):
-            nights = [self.camp()["title"] for _ in range(15)]
+            nights = [self.camp()["title"] for _ in titles]
             self.assertEqual(set(nights), titles)
             self.assertNotEqual(nights[0], last)
             last = nights[-1]
@@ -3432,6 +3604,16 @@ class PageTests(WebTest):
         self.assertIn("&lt;b&gt;Falcon&lt;/b&gt;, made by Traveler", page)
         self.assertIn("5-8 damage, +2 strength, +1 luck", page)
         self.assertIn("Break down (6 Iron, 1 Leather)", page)
+
+
+    def test_remedy_pages(self):
+        self.change(lambda player: player["herbs"].update({"Black Seed": 4}))
+        self.assertIn("Black Seed Syrup", self.page("/city?place=inn"))
+        self.client.post("/action", data={"action": "MakeRemedy", "return_to": "city",
+                                          "item_name": "Black Seed Syrup", "place": "inn"})
+        self.assertIn("Take it", self.page("/character"))
+        self.client.post("/action", data={"action": "Travel", "destination": "mosul"})
+        self.assertIn("Take it", self.page("/"))
 
 
 class StartScreenTests(WebTest):

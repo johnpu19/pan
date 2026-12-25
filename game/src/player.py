@@ -3,7 +3,7 @@
 import time
 from copy import deepcopy
 
-from .data import GOODS, MATERIALS
+from .data import GOODS, HERBS, MATERIALS
 from .map import MAP
 from .stats import DEFAULT_BASE_STATS
 from .storage import all_saves, load_save, write_save
@@ -26,6 +26,7 @@ DEFAULT_TRAVEL = {
     "inn_rested": False,  # one free rest per journey, see caravanserai.py
     "inn_hosted": False,
     "hunted": False,  # one hunt per journey, see encounters.py
+    "herbs_found": 0,  # at most two per journey, see herbs.py
     "camped": False,  # one campfire per journey, see campfire.py
     "camp": None,  # tonight's scene, until the player travels on
     "encounter": None,  # {"enemy", "toll"} and for named bandits "bandit", "name", "trait"
@@ -62,6 +63,8 @@ DEFAULT_PLAYER = {
     "base_stats": DEFAULT_BASE_STATS,
     "trade_inventory": {good: 0 for good in GOODS},
     "materials": {material: 0 for material in MATERIALS},
+    "herbs": {herb: 0 for herb in HERBS},
+    "remedies": [],  # copies from recipes.toml, see herbs.py
     "owned_items": {},
     "inventory_ids": [],
     "equipment": {
@@ -142,7 +145,7 @@ def normalize_player(data):
     for key, value in data.items():
         if value is None:
             continue
-        if key in ("base_stats", "trade_inventory", "materials", "equipment",
+        if key in ("base_stats", "trade_inventory", "materials", "herbs", "equipment",
                    "caravan", "travel", "visit"):
             player[key].update(value)
         elif key in player:

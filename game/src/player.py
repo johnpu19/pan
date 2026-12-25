@@ -3,7 +3,7 @@
 import time
 from copy import deepcopy
 
-from .data import GOODS
+from .data import GOODS, MATERIALS
 from .map import MAP
 from .stats import DEFAULT_BASE_STATS
 from .storage import all_saves, load_save, write_save
@@ -61,6 +61,7 @@ DEFAULT_PLAYER = {
     "visit_trade_rep": 0,  # standing earned by trading since arriving here
     "base_stats": DEFAULT_BASE_STATS,
     "trade_inventory": {good: 0 for good in GOODS},
+    "materials": {material: 0 for material in MATERIALS},
     "owned_items": {},
     "inventory_ids": [],
     "equipment": {
@@ -141,7 +142,8 @@ def normalize_player(data):
     for key, value in data.items():
         if value is None:
             continue
-        if key in ("base_stats", "trade_inventory", "equipment", "caravan", "travel", "visit"):
+        if key in ("base_stats", "trade_inventory", "materials", "equipment",
+                   "caravan", "travel", "visit"):
             player[key].update(value)
         elif key in player:
             player[key] = value

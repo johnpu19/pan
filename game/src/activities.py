@@ -9,7 +9,7 @@ import random
 from .bandits import bandit_enemy, living_bandits
 from .contracts import notice_board
 from .data import GOODS, SPECIALTIES
-from .items import SHARP_DAMAGE, SHARP_FIGHTS, get_template
+from .items import SHARP_DAMAGE, SHARP_FIGHTS, item_template
 from .map import MAP
 from .money import format_money
 from .prices import trade_total
@@ -207,7 +207,7 @@ def sharpen(player):
     player["gold"] -= SHARPEN_COST
     player["visit"]["sharpened"] = True
     weapon["sharp"] = SHARP_FIGHTS
-    name = get_template(weapon["template_id"])["name"]
+    name = item_template(weapon)["name"]
     return (
         f"Your {name} is sharp again for {format_money(SHARPEN_COST)}: "
         f"+{SHARP_DAMAGE} damage in its next {SHARP_FIGHTS} fights."

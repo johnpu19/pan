@@ -55,11 +55,18 @@ from src.contracts import (
     settle,
     with_lines,
 )
-from src.data import ALL_GOODS, GOODS, SPECIALTIES
+from src.crafting import BONUSES, breaks_into, recipes_here
+from src.data import ALL_GOODS, GOODS, MATERIALS, SPECIALTIES
 from src.encounters import flee_chance
 from src.enemies import CITY_ENEMIES
 from src.inventory_service import loot
-from src.items import ITEM_TEMPLATES, SHARP_DAMAGE, SHARP_FIGHTS
+from src.items import (
+    SHARP_DAMAGE,
+    SHARP_FIGHTS,
+    describe_stats,
+    item_name,
+    item_template,
+)
 from src.journal import MAX_NOTE_LENGTH, journal_page, write_note
 from src.levels import ESCORT_LEVEL, MAX_LEVEL, max_camels, xp_needed
 from src.map import MAP
@@ -73,6 +80,7 @@ from src.player import (
     load_player,
 )
 from src.prices import MAX_PERCENT, RECOVERY_PERCENT_PER_DAY
+from src.recipes import load_recipes
 from src.roads import all_road_dangers
 from src.rooms import player_title
 from src.stolen import stolen_from, waiting_goods
@@ -109,6 +117,13 @@ app.secret_key = load_secret_key(data_folder())
 app.config["DATABASE"] = os.path.join(data_folder(), "game.db")
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=365)
 app.jinja_env.filters["money"] = format_money
+
+app.jinja_env.globals.update(
+    describe_goods=describe_goods,
+    describe_stats=describe_stats,
+    item_name=item_name,
+    item_template=item_template,
+)
 
 SLOT_EMOJI = {"weapon": "⚔️", "head": "🪖", "chest": "🧥", "ring": "💍"}
 
@@ -198,7 +213,6 @@ def render_page(page, **extra):
         message=message,
         MAP=MAP,
         SPECIALTIES=SPECIALTIES,
-        ITEM_TEMPLATES=ITEM_TEMPLATES,
         total_stats=compute_total_stats(player),
         standing=standing,
         title=player_title(player),
@@ -300,7 +314,20 @@ def delete_character():
 
 @app.route("/character")
 def character():
-    return render_page("character", loot=loot)
+    return render_page(
+        "character",
+        loot=loot,
+        breaks_into=lambda player: breaks_into,
+    )
+
+
+# What _crafting.html needs, in a city and in the player's own Workshop.
+CRAFTING = {
+    "recipes": recipes_here,
+    "recipe_problems": lambda player: load_recipes()[1],
+    "BONUSES": lambda player: BONUSES,
+    "MAX_NAME_LENGTH": lambda player: MAX_NAME_LENGTH,
+}
 
 
 def waiting_here(player):
@@ -331,6 +358,7 @@ def world():
         road_dangers=lambda player: all_road_dangers(),
         inns=lambda player: inns_on_map(player["id"]),
         inn_panel=inn_panel,
+        **CRAFTING,
         can_camp=can_camp,
         bandits=lambda player: {b["road_id"]: b for b in living_bandits()},
         road_name=lambda player: road_name,
@@ -447,6 +475,12 @@ def city():
         TOLL_SHARE=lambda player: TOLL_SHARE,
         GUIDE_COST=lambda player: GUIDE_COST,
         bandits=lambda player: [(b["id"], b["name"]) for b in living_bandits()],
+        MATERIALS=lambda player: list(MATERIALS),
+        material_options=lambda player: [
+            (material, f"{material}, {format_money(price)}")
+            for material, price in MATERIALS.items()
+        ],
+        **CRAFTING,
         rest_cost=rest_cost,
         healer_cost=healer_cost,
         CAMEL_BUY_PRICE=lambda player: CAMEL_BUY_PRICE,
@@ -484,6 +518,8 @@ def action():
         item_name=request.form.get("item_name"),
         quantity=quantity,
         destination=request.form.get("destination"),
+        bonus=request.form.get("bonus"),
+        gear_name=request.form.get("gear_name"),
     )
     player["last_played"] = int(time.time())
     write_save(session["save_id"], player, message)
@@ -494,7 +530,7 @@ def action():
     last_form[return_to] = {
         k: v
         for k, v in request.form.items()
-        if k not in ("action", "return_to", "destination", "place")
+        if k not in ("action", "return_to", "destination", "place", "gear_name")
     }
     session["last_form"] = last_form
 

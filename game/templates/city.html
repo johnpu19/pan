@@ -50,6 +50,14 @@
             In demand: {{ SPECIALTIES[player.city].wants | join(", ") }}.</p>
         {% set return_to = "city" %}
         {% include "_souq.html" %}
+        <h3>Materials</h3>
+        <p>For crafting in Damascus, Aleppo or your own Workshop. The souq does not buy them back.
+            You have {% for material in MATERIALS %}{{ player.materials[material] }} {{ material }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>
+        {{ form_start() }}
+            {{ select("item_name", material_options) }}
+            <input type="number" name="quantity" value="1" min="1" style="width:60px" aria-label="Quantity of material">
+            <button type="submit" name="action" value="BuyMaterial">Buy</button>
+        </form>
         <details>
             <summary>How prices work</summary>
             <p>Prices include your {{ (trade_bonus * 100) | round(1) }}% trade bonus.
@@ -142,6 +150,8 @@
             {% endif %}
         {% endif %}
         {% include "_city_activities.html" %}
+        {% set return_to = "city" %}
+        {% include "_crafting.html" %}
 
     {% elif place == "gate" %}
         <h2>City gate</h2>

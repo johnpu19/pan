@@ -1,4 +1,4 @@
-from .items import get_template
+from .items import item_template
 from .money import format_money
 
 
@@ -10,7 +10,7 @@ def equip_item(player, instance_id):
     if instance_id not in player["inventory_ids"]:
         return False, "Item is not in inventory."
 
-    template = get_template(item["template_id"])
+    template = item_template(item)
     if template is None:
         return False, "Item template not found."
 
@@ -57,7 +57,7 @@ def unequip_item(player, slot):
     if item is None:
         return True, "Unequipped item."
 
-    template = get_template(item["template_id"])
+    template = item_template(item)
     item_name = template["name"] if template else "Unknown Item"
     return True, f"Unequipped {item_name} from {slot}"
 
@@ -78,13 +78,16 @@ def item_price(template):
 
 
 def loot(player):
-    """{instance id: price} of everything that can be sold and is not equipped."""
+    """{instance id: price} of what "Sell all loot" sells.
+
+    Equipped items and gear the player made are kept.
+    """
     equipped = set(player["equipment"].values())
     prices = {}
     for instance_id in player["inventory_ids"]:
         item = player["owned_items"].get(instance_id)
-        template = get_template(item["template_id"]) if item else None
-        if template and instance_id not in equipped:
+        template = item_template(item) if item else None
+        if template and instance_id not in equipped and not item.get("crafted"):
             prices[instance_id] = item_price(template)
     return prices
 
@@ -107,7 +110,7 @@ def sell_item(player, instance_id):
     if item is None:
         return False, "Item does not exist."
 
-    template = get_template(item["template_id"])
+    template = item_template(item)
     if template is None:
         return False, "Item template not found."
 
@@ -133,7 +136,7 @@ def drop_item(player, instance_id):
     if item is None:
         return False, "Item does not exist."
 
-    template = get_template(item["template_id"])
+    template = item_template(item)
     item_name = template["name"] if template else "Unknown Item"
 
     location = find_item_location(player, instance_id)

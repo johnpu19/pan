@@ -1,0 +1,101 @@
+# What can be made. Edit this file, save it, and it counts right away. If
+# something is wrong in here, the page where you make things says what to fix,
+# and every recipe that is right still works. Gear that was already made keeps
+# its own numbers.
+#
+# A recipe needs:
+#   name      must be unique
+#   made_in   Damascus (the bladesmith) or Aleppo (the khan). Your own Workshop
+#             can make all of them.
+#   slot      weapon, chest or head
+#   needs     1 to 3 ingredients: Iron, Leather, Cloth
+#   damage    only for weapons: [lowest, highest]
+#   stats     armor, strength, agility, vitality, intellect or luck
+#
+# No recipe can be better than the best loot for its slot. The game checks this:
+#   weapon    damage up to [5, 8], strength up to 2, agility up to 1, together up to 2
+#   chest     armor up to 3, intellect up to 2, vitality and luck up to 1, together up to 4
+#   head      armor up to 2, intellect up to 3, agility up to 2, vitality and luck
+#             up to 1, together up to 3
+#
+# On top of that the player picks +1 of one stat. Gear sells for half of what
+# its ingredients cost, so nobody can earn money by crafting alone.
+
+
+# ── Damascus: the bladesmith ─────────────────────────────────────────────
+
+[[recipe]]
+name = "Damascus Blade"
+made_in = "Damascus"
+slot = "weapon"
+needs = { Iron = 12, Leather = 2 }
+damage = [5, 8]
+stats = { strength = 2 }
+
+[[recipe]]
+name = "Rider's Spear"
+made_in = "Damascus"
+slot = "weapon"
+needs = { Iron = 7, Leather = 3 }
+damage = [4, 7]
+stats = { agility = 1, strength = 1 }
+
+[[recipe]]
+name = "Curved Dagger"
+made_in = "Damascus"
+slot = "weapon"
+needs = { Iron = 4, Leather = 1 }
+damage = [3, 5]
+stats = { agility = 1 }
+
+[[recipe]]
+name = "Mail Coat"
+made_in = "Damascus"
+slot = "chest"
+needs = { Iron = 9, Leather = 2, Cloth = 2 }
+stats = { armor = 3, vitality = 1 }
+
+[[recipe]]
+name = "Studded Vest"
+made_in = "Damascus"
+slot = "chest"
+needs = { Iron = 2, Leather = 6 }
+stats = { armor = 2, vitality = 1 }
+
+[[recipe]]
+name = "Caravan Helm"
+made_in = "Damascus"
+slot = "head"
+needs = { Iron = 5, Leather = 1, Cloth = 1 }
+stats = { armor = 2, vitality = 1 }
+
+
+# ── Aleppo: the khan ─────────────────────────────────────────────────────
+
+[[recipe]]
+name = "Caravan Coat"
+made_in = "Aleppo"
+slot = "chest"
+needs = { Leather = 3, Cloth = 8 }
+stats = { armor = 1, intellect = 1, luck = 1 }
+
+[[recipe]]
+name = "Scholar's Robe"
+made_in = "Aleppo"
+slot = "chest"
+needs = { Cloth = 9 }
+stats = { intellect = 2, luck = 1 }
+
+[[recipe]]
+name = "Desert Wrap"
+made_in = "Aleppo"
+slot = "head"
+needs = { Leather = 1, Cloth = 7 }
+stats = { agility = 2, luck = 1 }
+
+[[recipe]]
+name = "Weaver's Turban"
+made_in = "Aleppo"
+slot = "head"
+needs = { Cloth = 9 }
+stats = { intellect = 3 }

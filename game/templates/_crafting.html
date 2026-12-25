@@ -1,0 +1,26 @@
+{# Recipes that can be made here. Set `return_to` before including it. #}
+{% if recipe_problems and recipes %}
+    <p><strong>Something in recipes.toml needs fixing:</strong> {{ recipe_problems | join(" ") }}</p>
+{% endif %}
+{% if recipes %}
+    <details{% if last_form.get("bonus") %} open{% endif %}>
+        <summary>Make your own gear</summary>
+        <p>You have {{ describe_goods(player.materials) }}. Every souq sells more, or break down loot
+            on the Character page.</p>
+        <ul>
+            {% for recipe in recipes %}
+                <li><strong>{{ recipe.name }}</strong>: {{ describe_stats(recipe.base_stats) }}.
+                    Needs {{ describe_goods(recipe.needs) }}{% if not recipe.missing %} ✓{% endif %}</li>
+            {% endfor %}
+        </ul>
+        <form method="post" action="{{ url_for('action') }}">
+            <input type="hidden" name="return_to" value="{{ return_to }}">
+            <input type="hidden" name="place" value="{{ place or '' }}">
+            <div class="row"><label>Make {{ select("item_name", recipes | map(attribute="name") | list) }}</label>
+                <label>with {{ select("bonus", BONUSES) }}</label></div>
+            <div class="row"><label>Name it (optional)
+                <input type="text" name="gear_name" maxlength="{{ MAX_NAME_LENGTH }}" autocomplete="off"></label>
+                <button type="submit" name="action" value="Craft">Make it</button></div>
+        </form>
+    </details>
+{% endif %}

@@ -1,5 +1,7 @@
-from .items import item_template
+from .items import ITEM_TEMPLATES, item_template
 from .money import format_money
+
+SWAP_REFUSED = "You cannot change your artifact while someone blocks the road."
 
 
 def equip_item(player, instance_id):
@@ -17,6 +19,9 @@ def equip_item(player, instance_id):
     equip_slot = template.get("equip_slot")
     if equip_slot is None:
         return False, "This item cannot be equipped."
+
+    if equip_slot == "artifact" and player["travel"]["encounter"]:
+        return False, SWAP_REFUSED
 
     # special handling for rings
     if equip_slot == "ring":
@@ -50,6 +55,9 @@ def unequip_item(player, slot):
     if instance_id is None:
         return False, "Nothing equipped there."
 
+    if slot == "artifact" and player["travel"]["encounter"]:
+        return False, SWAP_REFUSED
+
     player["equipment"][slot] = None
     player["inventory_ids"].append(instance_id)
 
@@ -80,14 +88,14 @@ def item_price(template):
 def loot(player):
     """{instance id: price} of what "Sell all loot" sells.
 
-    Equipped items and gear the player made are kept.
+    Equipped items, artifacts and gear the player made are kept.
     """
     equipped = set(player["equipment"].values())
     prices = {}
     for instance_id in player["inventory_ids"]:
         item = player["owned_items"].get(instance_id)
         template = item_template(item) if item else None
-        if template and instance_id not in equipped and not item.get("crafted"):
+        if template and instance_id not in equipped and item["template_id"] in ITEM_TEMPLATES:
             prices[instance_id] = item_price(template)
     return prices
 

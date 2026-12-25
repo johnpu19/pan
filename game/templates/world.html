@@ -273,6 +273,12 @@
                 <button type="submit" name="action" value="MakeCamp">Stop for the night (optional)</button>
             </form>
         {% endif %}
+        {% if can_explore %}
+            <form method="post" action="{{ url_for('action') }}">
+                <input type="hidden" name="return_to" value="world">
+                <button type="submit" name="action" value="Explore">Search old ruins (optional, robbers may notice)</button>
+            </form>
+        {% endif %}
         {% if player.remedies and not player.travel.encounter %}
             <h4>Remedies</h4>
             {% set return_to = "world" %}

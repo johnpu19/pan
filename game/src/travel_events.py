@@ -2,6 +2,7 @@
 
 import random
 
+from .artifacts import wears
 from .herbs import use_protection
 from .levels import add_xp
 from .money import format_money
@@ -31,6 +32,8 @@ def event_scorpion_sting(player, travel):
 
 
 def event_samum(player, travel):
+    if wears(player, "samum"):
+        return "The samum sweeps over the road, but your artifact keeps you from harm."
     remedy = use_protection(player, "samum")
     if remedy:
         return f"The samum sweeps over the road, but your {remedy} keeps you safe. That was the last of it."
@@ -45,6 +48,8 @@ def event_samum(player, travel):
 
 
 def event_lost_in_dunes(player, travel):
+    if wears(player, "dunes"):
+        return "Sand covers the road, but your artifact shows you the way."
     remedy = use_protection(player, "dunes")
     if remedy:
         return f"Sand covers the road, but with your {remedy} you still see the way. That was the last of it."

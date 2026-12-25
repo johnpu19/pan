@@ -111,6 +111,8 @@ stats = { intellect = 3 }
 #             scorpion   saves you from one scorpion sting
 #             samum      saves you from one samum
 #             dunes      saves you from getting lost once
+#   page      only for the extra ones at the end: page = true means that players
+#             first have to find it as a page of the Lost Herbal, see artifacts.toml
 #
 # A healing remedy is taken by hand, never during a fight. The others work by
 # themselves when they are needed. Nobody can carry more than three.
@@ -141,3 +143,26 @@ effect = "samum"
 name = "Clear-Eye Drops"
 needs = { Camomile = 1, Wormwood = 1 }
 effect = "dunes"
+
+
+# Pages of the Lost Herbal
+
+[[remedy]]
+name = "Rose Cordial"
+page = true
+needs = { "Damask Rose" = 1, Camomile = 1 }
+effect = "heal"
+heals = 45
+
+[[remedy]]
+name = "Physician's Electuary"
+page = true
+needs = { Liquorice = 1, Wormwood = 1 }
+effect = "heal"
+heals = 60
+
+[[remedy]]
+name = "Shepherd's Balm"
+page = true
+needs = { "Wild Thyme" = 1 }
+effect = "scorpion"

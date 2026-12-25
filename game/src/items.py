@@ -1,6 +1,7 @@
 import uuid
 
 CRAFTED_ID = "crafted"  # gear the player made, see item_template
+ARTIFACT_ID = "artifact"  # see artifacts.py
 
 # A sharpened weapon hits harder for its next fights, see activities.sharpen.
 SHARP_DAMAGE = 2
@@ -263,7 +264,7 @@ ITEM_TEMPLATES = {
 
 
 def create_item_instance(template_id, quantity=1):
-    if template_id not in ITEM_TEMPLATES and template_id != CRAFTED_ID:
+    if template_id not in ITEM_TEMPLATES and template_id not in (CRAFTED_ID, ARTIFACT_ID):
         raise ValueError(f"Unknown template_id: {template_id}")
 
     return {
@@ -282,9 +283,10 @@ def get_template(template_id):
 def item_template(item):
     """What this item is, or None.
 
-    Crafted gear carries its own copy, so editing recipes.toml never changes it.
+    Crafted gear and artifacts carry their own copy, so editing the .toml files
+    never changes them.
     """
-    return item.get("crafted") or get_template(item["template_id"])
+    return item.get("crafted") or item.get("artifact") or get_template(item["template_id"])
 
 
 def item_name(item):

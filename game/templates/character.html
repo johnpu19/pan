@@ -3,6 +3,13 @@
 
     <h1>Welcome, {{ player.name }}</h1>
 
+    {% if artifact_problems %}
+        <div class="section">
+            <strong>Something in artifacts.toml needs fixing:</strong>
+            <ul>{% for problem in artifact_problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+        </div>
+    {% endif %}
+
     <div class="section">
         <h3>Stats</h3>
         <ul>
@@ -39,7 +46,7 @@
                             {{ icon(template) }} {{ item_name(item) }}
 {% set sharp = player.owned_items[item_id].sharp %}{% if sharp %}(sharp for {{ sharp }} more fight{{ "s" if sharp != 1 }}){% endif %}
 
-                            ({{ describe_stats(template.base_stats, item.bonus_stats) }})
+                            {% if item.artifact %}({{ template.text }})<br><em>{{ template.story }}</em>{% else %}({{ describe_stats(template.base_stats, item.bonus_stats) }}){% endif %}
 
                             <form method="post" action="{{ url_for('action') }}" class="inline-form">
                                 <input type="hidden" name="return_to" value="character">
@@ -63,7 +70,7 @@
         {% if loot %}
             {% set loot_total = loot.values() | sum | money %}
             <form method="post" action="{{ url_for('action') }}"
-                onsubmit="return confirm('Sell {{ loot | length }} item(s) for {{ loot_total }}? Equipped items and gear you made are kept.')">
+                onsubmit="return confirm('Sell {{ loot | length }} item(s) for {{ loot_total }}? Equipped items, artifacts and gear you made are kept.')">
                 <input type="hidden" name="return_to" value="character">
                 <button type="submit" name="action" value="SellLoot">Sell all loot ({{ loot | length }} item(s), {{ loot_total }})</button>
             </form>
@@ -80,7 +87,7 @@
                             — Value: {{ template.value | money }}
                             — Sell: {{ (template.value // 2) | money }}
 
-                            ({{ describe_stats(template.base_stats, item.bonus_stats) }})
+                            {% if item.artifact %}({{ template.text }})<br><em>{{ template.story }}</em>{% else %}({{ describe_stats(template.base_stats, item.bonus_stats) }}){% endif %}
 
                             {% if template.equip_slot %}
                                 <form method="post" action="{{ url_for('action') }}" class="inline-form">
@@ -91,7 +98,8 @@
                                 </form>
                             {% endif %}
 
-                            <form method="post" action="{{ url_for('action') }}" class="inline-form">
+                            <form method="post" action="{{ url_for('action') }}" class="inline-form"{% if item.artifact %}
+                                onsubmit="return confirm('Sell this artifact? You may not find it again for a long time.')"{% endif %}>
                                 <input type="hidden" name="return_to" value="character">
                                 <input type="hidden" name="action" value="SellItem">
                                 <input type="hidden" name="item_name" value="{{ item_id }}">
@@ -108,7 +116,8 @@
                             </form>
                             {% endif %}
 
-                            <form method="post" action="{{ url_for('action') }}" class="inline-form">
+                            <form method="post" action="{{ url_for('action') }}" class="inline-form"{% if item.artifact %}
+                                onsubmit="return confirm('Drop this artifact? You may not find it again for a long time.')"{% endif %}>
                                 <input type="hidden" name="return_to" value="character">
                                 <input type="hidden" name="action" value="DropItem">
                                 <input type="hidden" name="item_name" value="{{ item_id }}">
@@ -138,6 +147,8 @@
         <h3>Herbs</h3>
         <p>{% for herb, quantity in player.herbs.items() if quantity %}{{ quantity }} {{ herb }}{% if not loop.last %}, {% endif %}{% else %}None yet. You find them on the road{% endfor %}.
             The hakim in Baghdad makes remedies and perfume from them.</p>
+        {% if player.pages_found %}<p>Pages of the Lost Herbal: {{ player.pages_found | join(", ") }}.
+            Wear the book to make them.</p>{% endif %}
         <h3>Remedies {{ player.remedies | length }}/{{ MAX_REMEDIES }}</h3>
         {% set return_to = "character" %}
         {% include "_remedy_bag.html" %}

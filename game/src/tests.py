@@ -15,6 +15,7 @@ os.environ["CARAVANS_DATA"] = _test_data.name
 
 from .actions import handle_action, healer_cost
 from .activities import best_trade, rumours
+from .artifacts import CHANCES, EFFECTS, find_treasure, load_artifacts, wears
 from .bandits import NAMES, TRAITS, bandit_enemy, bandit_on, living_bandits
 from . import journal as journal_module
 from .campfire import (
@@ -45,6 +46,7 @@ from .encounters import flee_chance, roll_encounter
 from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
 from .data import CITIES, GOODS, HERBS, MATERIALS, SPECIALTIES
+from .encounters import _toll
 from .herbs import ROAD_HERBS, find_herb, herb_here, remedies_here
 from .inventory_service import item_price
 from .items import ITEM_TEMPLATES, create_item_instance, item_name, item_template
@@ -57,6 +59,7 @@ from .people import CONDITIONS, TIERS, load_people, talk, what_is_true
 from .player import clean_name, create_new_player, load_player, normalize_player
 from .recipes import load_recipes, load_remedies
 from .rooms import ROOMS, get_rooms, true_rumour
+from .ruins import can_explore
 from .stolen import bandit_takes, stolen_from, waiting_goods
 from .storage import data_folder, delete_save, execute, load_save, transaction, write_save
 from .utils import compute_total_stats, get_market, get_trade_bonus
@@ -95,6 +98,10 @@ class GameTest(unittest.TestCase):
         database = transaction(":memory:")
         database.__enter__()
         self.addCleanup(database.__exit__, None, None, None)
+        # Artifacts are found by chance. Only the tests about them turn that on.
+        no_finds = patch.dict("src.artifacts.CHANCES", campfire=0, ruins=0, bandit=0)
+        no_finds.start()
+        self.addCleanup(no_finds.stop)
 
 
 class SceneTests(GameTest):
@@ -1488,8 +1495,10 @@ def remedy_text(name="Good", needs='{ Camomile = 1 }', effect="samum", more=""):
 
 class RemedyFileTests(CraftingFileTests):
     def test_the_shipped_recipes(self):
-        remedies, problems = load_remedies()
+        everything, problems = load_remedies()
         self.assertEqual(problems, [])
+        self.assertEqual(sum(remedy["page"] for remedy in everything), 3)
+        remedies = [remedy for remedy in everything if not remedy["page"]]
         self.assertEqual(len(remedies), 5)
         self.assertEqual({r["effect"] for r in remedies}, {"heal", "scorpion", "samum", "dunes"})
         used = {herb for remedy in remedies for herb in remedy["needs"]}
@@ -1502,6 +1511,7 @@ class RemedyFileTests(CraftingFileTests):
             ({"effect": "heal"}, "needs heals"),
             ({"effect": "heal", "more": "heals = 61"}, "from 1 to 60"),
             ({"more": "heals = 5"}, "can have heals"),
+            ({"more": "page = 1"}, "page must be true"),
         ):
             self.file(remedy_text() + remedy_text("Bad", **bad) + recipe_text())
             remedies, problems = load_remedies()
@@ -3085,7 +3095,7 @@ class JournalTests(CampTest):
 
     def test_every_sentence_can_be_told(self):
         words = {w: "X" for w in ("from", "to", "road", "did", "foe", "loss", "toll", "city",
-                                  "goods", "total", "count", "fights", "tier")}
+                                  "goods", "total", "count", "fights", "tier", "artifact")}
         teller = journal_module._Teller("Jan")
         for kind, sentences in SENTENCES.items():
             told = [teller.tell(kind, **words) for _ in sentences]
@@ -3131,6 +3141,257 @@ class JournalTests(CampTest):
         self.assertEqual(len(journal_page(self.player, 1)["entries"]), 10)
         last = journal_page(self.player, 99)
         self.assertEqual((last["page"], last["pages"], len(last["entries"])), (2, 2, 2))
+
+
+class ArtifactTests(CampTest):
+    def setUp(self):
+        super().setUp()
+        patcher = patch.dict("src.artifacts.CHANCES", campfire=100, ruins=100, bandit=100)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def find(self, times=1):
+        return [find_treasure(self.player, "ruins") for _ in range(times)]
+
+    def wear(self, effect):
+        """Put on the artifact with this effect, finding it first if needed."""
+        while True:
+            for item_id, item in self.player["owned_items"].items():
+                if item["artifact"]["effect"] == effect:
+                    if self.player["equipment"]["artifact"] != item_id:
+                        self.act("Equip", item_id)
+                    return item_id
+            self.find()
+
+    def broken_file(self, text):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, "artifacts.toml")
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(text)
+        patcher = patch("src.artifacts.ARTIFACTS_FILE", path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_shipped_artifacts(self):
+        artifacts, problems = load_artifacts()
+        self.assertEqual((len(artifacts), problems), (8, []))
+        self.assertEqual({a["effect"] for a in artifacts}, set(EFFECTS))
+        with open("artifacts.toml", encoding="utf-8") as file:
+            help_text = "".join(line for line in file if line.startswith("#"))
+        for effect in EFFECTS:
+            self.assertIn(f"#   {effect} ", help_text)
+
+    def test_mistakes_are_explained_and_the_rest_still_works(self):
+        entry = '[[artifact]]\nname = "{}"\nstory = "Old."\neffect = "{}"\n'
+        self.broken_file(entry.format("Good", "toll") + entry.format("Bad", "strength")
+                         + entry.format("Good", "toll") + '[[artifact]]\nname = "Mute"\n')
+        artifacts, problems = load_artifacts()
+        self.assertEqual([a["name"] for a in artifacts], ["Good"])
+        for problem in ("Bad: the effect must be", "two artifacts", "Mute: it needs a story"):
+            self.assertIn(problem, " ".join(problems))
+        self.broken_file("[[artifact]")
+        self.assertEqual(self.find(), [[]])  # nothing to find, and nothing breaks
+
+    def test_none_twice_before_all_are_found(self):
+        self.on_day(1)
+        for _ in range(20):
+            self.player.update(artifacts_found=[], pages_found=[], owned_items={}, inventory_ids=[])
+            self.find(10)  # seven artifacts, and three pages with the book
+            names = [i["artifact"]["name"] for i in self.player["owned_items"].values()]
+            self.assertEqual(len(names), 8)
+            self.assertEqual(set(names), {a["name"] for a in load_artifacts()[0]})
+            self.assertEqual(len(set(self.player["pages_found"])), 3)
+        self.find()
+        self.assertEqual(len(self.player["owned_items"]), 9)
+
+    def test_a_sold_artifact_still_counts_as_found(self):
+        self.on_day(1)
+        self.find(5)
+        found = list(self.player["artifacts_found"])
+        for item_id in list(self.player["owned_items"]):
+            self.act("SellItem", item_id)
+        self.assertEqual(self.player["gold"], 500 + 80 * len(found))
+        self.find(5)
+        self.assertEqual(len(self.player["artifacts_found"]), 8)
+        self.assertEqual(len(self.player["owned_items"]), 8 - len(found))
+
+    def test_never_sold_with_all_loot_and_never_broken_down(self):
+        self.on_day(1)
+        self.find(3)
+        artifacts = list(self.player["inventory_ids"])
+        give(self.player, "rusty_dagger")
+        self.assertIn("Sold 1 item(s)", self.act("SellLoot"))
+        self.assertIn("Nothing useful", self.act("BreakDown", artifacts[0]))
+        self.assertEqual(self.player["inventory_ids"], artifacts)
+
+    def test_one_at_a_time_and_no_combat_stats(self):
+        self.on_day(1)
+        stats = compute_total_stats(self.player)
+        self.find(10)
+        for effect in EFFECTS:
+            self.wear(effect)
+            self.assertEqual([e for e in EFFECTS if wears(self.player, e)], [effect])
+            self.assertEqual(compute_total_stats(self.player), stats)
+
+    def test_no_change_while_someone_blocks_the_road(self):
+        self.on_day(1)
+        worn = self.wear("toll")
+        other = next((i for i in self.player["inventory_ids"]), None) or self.find()
+        self.player["travel"]["encounter"] = {"enemy": "Desert Bandit", "toll": 10}
+        self.assertIn("cannot change your artifact", self.act("Unequip", "artifact"))
+        if isinstance(other, str):
+            self.assertIn("cannot change your artifact", self.act("Equip", other))
+        self.assertEqual(self.player["equipment"]["artifact"], worn)
+
+    def test_where_they_are_found(self):
+        self.camp()
+        if self.player["travel"]["camp"]["choices"]:
+            self.act("CampChoice", "0")
+        self.assertEqual(len(self.player["artifacts_found"]), 1)
+        self.act("Explore")
+        self.assertEqual(
+            len(self.player["artifacts_found"]) + max(0, len(self.player["pages_found"]) - 1), 2)
+        put_bandit()
+        self.player = self.on_tigris()
+        _, self.player = self.meet(self.player, won=False)
+        self.assertEqual(self.player["artifacts_found"], [])
+        put_bandit()
+        self.player = self.on_tigris()
+        _, self.player = self.meet(self.player, won=True)
+        self.assertEqual(len(self.player["artifacts_found"]), 1)
+
+    def test_finds_are_rare(self):
+        import src.artifacts as module
+        self.assertEqual(set(CHANCES), {"campfire", "ruins", "bandit"})
+        with patch.dict(module.CHANCES, ruins=15):
+            for roll, finds in ((15, 1), (16, 0)):
+                with patch("src.artifacts._dice.randint", return_value=roll):
+                    self.player["artifacts_found"] = []
+                    self.on_day(1)
+                    self.find()
+                    self.assertEqual(len(self.player["artifacts_found"]), finds)
+
+    def test_road_effects(self):
+        self.on_day(2, "baghdad", "damascus")
+        travel = self.player["travel"]
+        self.wear("dunes")
+        event_lost_in_dunes(self.player, travel)
+        self.assertEqual(travel["progress"], 2)
+        self.wear("samum")
+        event_samum(self.player, travel)
+        self.assertEqual(self.player["current_health"], 100)
+        event_lost_in_dunes(self.player, travel)
+        self.assertEqual(travel["progress"], 1)
+
+    def test_an_artifact_saves_the_remedy(self):
+        self.on_day(1)
+        self.wear("samum")
+        self.player["remedies"] = [{"name": "Veil", "effect": "samum", "heals": 0, "text": ""}]
+        event_samum(self.player, self.player["travel"])
+        self.assertEqual(len(self.player["remedies"]), 1)
+
+    def test_robbers_take_less(self):
+        self.on_day(1)
+        self.player["caravan"] = {"camels": 2, "cargo": {"Silk": 20}}
+        self.assertEqual(_toll(self.player), 130)
+        self.wear("toll")
+        self.assertEqual(_toll(self.player), 65)
+        for effect, left in (("toll", 10), ("cargo", 15)):
+            self.wear(effect)
+            self.player["caravan"]["cargo"] = {"Silk": 20}
+            self.player["travel"]["encounter"] = {"enemy": "Desert Bandit", "toll": 1}
+            with patch("src.encounters.fight", return_value=FightResult(False)):
+                self.act("RoadFight")
+            self.assertEqual(self.player["caravan"]["cargo"], {"Silk": left})
+
+    def test_camping_on_short_roads(self):
+        self.on_day(1, "baghdad", "mosul")
+        self.assertFalse(can_camp(self.player))
+        self.wear("camp")
+        self.assertTrue(can_camp(self.player))
+
+    def test_alms_and_the_arrival_rumour(self):
+        self.on_day(1)
+        self.wear("alms")
+        self.player["travel"]["active"] = False
+        self.act("GiveAlms")
+        self.assertEqual(get_rep("a", self.player["city"]), 2)
+        self.on_day(2, "baghdad", "mosul")
+        self.wear("rumour")
+        with quiet_road():
+            self.assertIn("Your beads click", self.act("Continue Travel"))
+
+    def test_the_lost_herbal_teaches_only_while_worn(self):
+        self.on_day(1)
+        self.wear("herbal")
+        self.assertGreaterEqual(len(self.player["pages_found"]), 1)
+        while len(self.player["pages_found"]) < 3:
+            self.find()
+        self.player["travel"]["active"] = False
+        self.player["city"] = "baghdad"
+        self.player["herbs"] = {herb: 5 for herb in HERBS}
+        self.assertEqual(len(remedies_here(self.player)), 8)
+        self.assertIn("You now carry Rose Cordial", self.act("MakeRemedy", "Rose Cordial"))
+        self.act("Unequip", "artifact")
+        self.assertEqual(len(remedies_here(self.player)), 5)
+        self.assertIn("cannot make that here", self.act("MakeRemedy", "Rose Cordial"))
+
+    def test_the_first_page_brings_the_book(self):
+        self.on_day(1)
+        page = next(r for r in load_remedies()[0] if r["page"])
+        with patch("src.artifacts._dice.choice", return_value=("page", page)):
+            lines = self.find()[0]
+        self.assertIn("The Lost Herbal", lines[0])
+        self.assertIn(page["name"], lines[1])
+        self.assertEqual(self.player["artifacts_found"], ["The Lost Herbal"])
+
+    def test_the_journal_tells_of_it(self):
+        self.on_day(1)
+        self.act("Explore")
+        text = journal(self.player)[0]["text"]
+        self.assertIn("ruins", text)
+        self.assertIn(self.player["artifacts_found"][0], text)
+
+    def test_old_saves_have_the_slot(self):
+        player = normalize_player({"equipment": {"weapon": None}, "gold": 3})
+        self.assertIsNone(player["equipment"]["artifact"])
+        self.assertEqual((player["artifacts_found"], player["pages_found"]), ([], []))
+        self.assertFalse(player["travel"]["explored"])
+
+
+class RuinTests(CampTest):
+    def test_where_ruins_are(self):
+        self.assertIn("only found on the road", self.act("Explore"))
+        for start, end in (("baghdad", "mosul"), ("mosul", "aleppo"), ("baghdad", "damascus")):
+            for day in range(MAP[start]["connections"][end]["distance"]):
+                self.on_day(day, start, end)
+                self.assertEqual(can_explore(self.player), day > 0 and not at_halfway(self.player))
+
+    def test_once_per_journey(self):
+        self.on_day(1)
+        self.act("Explore")
+        self.player["travel"]["encounter"] = None
+        self.assertIn("already searched", self.act("Explore"))
+        self.on_day(1)
+        self.assertTrue(can_explore(self.player))
+
+    def test_small_finds(self):
+        for find in ("materials", "herb", "nothing"):
+            self.on_day(1)
+            before = (sum(self.player["materials"].values()), sum(self.player["herbs"].values()))
+            with patch("src.ruins._dice.choices", return_value=[find]), \
+                    patch("src.ruins.roll_encounter", return_value=None):
+                self.act("Explore")
+            self.assertEqual(sum(self.player["materials"].values()) > before[0], find == "materials")
+            self.assertEqual(sum(self.player["herbs"].values()) > before[1], find == "herb")
+
+    def test_robbers_get_one_more_chance(self):
+        self.on_day(1)
+        with patch("src.encounters.random.randint", return_value=1):
+            self.act("Explore")
+        self.assertIsNotNone(self.player["travel"]["encounter"])
+        self.assertIn("Deal with them first", self.act("Explore"))
 
 
 class CityArtTests(unittest.TestCase):
@@ -3614,6 +3875,23 @@ class PageTests(WebTest):
         self.assertIn("Take it", self.page("/character"))
         self.client.post("/action", data={"action": "Travel", "destination": "mosul"})
         self.assertIn("Take it", self.page("/"))
+
+
+    def test_artifact_pages(self):
+        def prepare(player):
+            player["travel"] = on_the_road(new_player())["travel"]
+            player["travel"].update(progress=1, encounter=None)
+            with patch.dict("src.artifacts.CHANCES", ruins=100):
+                for _ in range(10):
+                    find_treasure(player, "ruins")
+        self.change(prepare)
+        self.assertIn("Search old ruins", self.page("/"))
+        page = self.page("/character")
+        for text in ("The Night Lantern", "you can camp on short roads too", "Pages of the Lost",
+                     "Sell this artifact?"):
+            self.assertIn(text, page)
+        self.assertNotIn("Sell all loot", page)
+        self.assertNotIn("Break down", page)
 
 
 class StartScreenTests(WebTest):

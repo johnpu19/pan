@@ -577,7 +577,7 @@ Renders a <select> that restores the last submitted value from last_form.
             {% set encounter = player.travel.encounter %}
             <div class="section">
                 <h3>{{ encounter.name or encounter.enemy }} on the road!</h3>
-                <p>If you lose the fight, you lose a fifth of your money and half the cargo on your camels.
+                <p>If you lose the fight, you lose a fifth of your money and {{ "a quarter of" if wears(player, "cargo") else "half" }} the cargo on your camels.
                     Goods in your pack are safe.</p>
                 <form method="post" action="{{ url_for('action') }}">
                     <input type="hidden" name="return_to" value="{{ active_page }}">

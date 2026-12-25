@@ -1,3 +1,4 @@
+from .artifacts import arrival_rumour
 from .caravanserai import at_halfway, stop_at_halfway
 from .contracts import deliver_here
 from .encounters import roll_encounter
@@ -118,6 +119,7 @@ def continue_travel(player):
         messages += add_xp(player, travel["distance"] * XP_PER_DAY)
         messages += deliver_here(player)  # first, because it makes room
         messages += pick_up_goods(player)
+        messages += arrival_rumour(player)
     elif at_halfway(player):
         messages += stop_at_halfway(player)
     elif not event_message:

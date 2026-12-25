@@ -35,6 +35,15 @@ SENTENCES = {
         "When darkness came, {name} stopped for the night and {did}.",
         "There was a campfire on the way, where {name} {did}.",
     ),
+    "ruins": (
+        "{name} stopped to search some old ruins.",
+        "There were ruins beside the road, and {name} went to look.",
+        "Fallen walls stood near the road. {name} climbed over them.",
+    ),
+    "artifact": (
+        "That was the journey on which {name} found an artifact: {artifact}.",
+        "{name} found something rare: {artifact}.",
+    ),
     "won": (
         "{foe} blocked the way and was driven off.",
         "{name} met {foe} on the road, fought and won.",
@@ -179,6 +188,10 @@ def _tell_road(teller, events):
         data, kind = event["data"], event["kind"]
         if kind == "camp":
             lines.append(teller.tell("camp", did=data["did"]))
+        elif kind == "ruins":
+            lines.append(teller.tell("ruins"))
+        elif kind == "artifact":
+            lines.append(teller.tell("artifact", artifact=data["artifact"]))
         elif kind == "fight":
             foe = a_foe(data["enemy"])
             if data["won"]:

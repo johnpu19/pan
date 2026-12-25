@@ -6,6 +6,7 @@ Everything told here is read from the game as it is right now, never made up.
 
 import random
 
+from .artifacts import ALMS_FACTOR, wears
 from .bandits import bandit_enemy, living_bandits
 from .contracts import notice_board
 from .data import GOODS, SPECIALTIES
@@ -137,6 +138,7 @@ def give_alms(player):
     if player["gold"] < ALMS_COST:
         return f"You would like to give {format_money(ALMS_COST)}, but you do not have it."
 
+    standing = ALMS_STANDING * (ALMS_FACTOR if wears(player, "alms") else 1)
     player["gold"] -= ALMS_COST
     player["visit"]["alms"] = True
     city_id = player["city"]
@@ -148,7 +150,7 @@ def give_alms(player):
     )
     return "\n".join(
         [f"You give {format_money(ALMS_COST)} to the poor at the gate."]
-        + earn_rep(player, city_id, ALMS_STANDING)
+        + earn_rep(player, city_id, standing)
     )
 
 

@@ -2,6 +2,7 @@
 
 import random
 
+from .artifacts import CARGO_FACTOR, TOLL_FACTOR, find_treasure, wears
 from .bandits import (
     GREEDY_TOLL,
     WATCHFUL_FLEE,
@@ -56,7 +57,8 @@ def roll_encounter(player, travel):
 def _toll(player):
     cargo = player["caravan"]["cargo"]
     cargo_value = sum(ALL_GOODS.get(good, 0) * qty for good, qty in cargo.items())
-    return 10 + cargo_value // 5
+    toll = 10 + cargo_value // 5
+    return round(toll * TOLL_FACTOR) if wears(player, "toll") else toll
 
 
 def _meet_bandit(player, bandit):
@@ -107,6 +109,8 @@ def _record(player, kind, text, enemy, **data):
 
 def _rob(player, fraction, bandit_id):
     """Take cargo from the camels. A named bandit keeps it. Returns a description."""
+    if wears(player, "cargo"):
+        fraction *= CARGO_FACTOR
     lost = lose_cargo(player, fraction)
     if bandit_id:
         bandit_takes(bandit_id, player["id"], lost)
@@ -178,6 +182,7 @@ def resolve_encounter(player, action):
         if bandit_id:
             notes += bounty_done(player, bandit_id)
             notes += return_stolen_goods(player, bandit_id)
+            notes += find_treasure(player, "bandit")
         notes += road_fight_result(player, a_foe(enemy), won=True, tell=not bandit_id)
         for city_id in (travel["from"], travel["to"]):
             notes += earn_rep(player, city_id, 1)

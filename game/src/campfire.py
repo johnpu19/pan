@@ -8,6 +8,7 @@ import os
 import random
 
 from .activities import rumours
+from .artifacts import find_treasure, wears
 from .bandits import bandit_on
 from .caravanserai import at_halfway
 from .herbs import give_herb
@@ -130,7 +131,8 @@ def missing_to_camp(player):
     travel = player["travel"]
     if not travel["active"]:
         return "You can only make camp on the road."
-    if MAP[travel["from"]]["connections"][travel["to"]]["distance"] < MIN_ROAD_DAYS:
+    distance = MAP[travel["from"]]["connections"][travel["to"]]["distance"]
+    if distance < MIN_ROAD_DAYS and not wears(player, "camp"):
         return "This road is too short to need a camp."
     if travel["camped"]:
         return "You have already camped on this journey."
@@ -221,7 +223,8 @@ def make_camp(player):
         "result": None,
     }
     if not travel["camp"]["choices"]:
-        _end_scene(player, travel["camp"]["journal"], _apply(player, scene))
+        _end_scene(player, travel["camp"]["journal"],
+                   _apply(player, scene) + find_treasure(player, "campfire"))
     return ""  # the night speaks for itself, on its own page
 
 
@@ -234,7 +237,8 @@ def choose(player, number):
     if choice is None:
         return "Choose one of the answers."
 
-    _end_scene(player, choice["journal"], [choice["result"]] + _apply(player, choice))
+    lines = [choice["result"]] + _apply(player, choice)
+    _end_scene(player, choice["journal"], lines + find_treasure(player, "campfire"))
     return ""
 
 

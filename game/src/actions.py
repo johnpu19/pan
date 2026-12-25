@@ -58,6 +58,7 @@ from .money import format_money
 from .people import give_gift, talk
 from .player import normalize_player
 from .prices import move_price, percent_from_normal, trade_total
+from .ruins import explore
 from .stolen import pick_up_goods
 from .travel import continue_travel, start_travel
 from .utils import compute_total_stats, normal_prices
@@ -374,6 +375,8 @@ def _perform(action, player, item_name, quantity, destination, bonus, gear_name)
     if action == "Continue Travel":
         leave_camp(player)
         return continue_travel(player)
+    if action == "Explore":
+        return explore(player)
     if action == "MakeCamp":
         return make_camp(player)
     if action == "CampChoice":

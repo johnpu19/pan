@@ -7,6 +7,7 @@ bag is a copy, so editing recipes.toml never changes it.
 
 import random
 
+from .artifacts import wears
 from .caravan import (
     add_goods,
     caravan_free_space,
@@ -84,6 +85,8 @@ def remedies_here(player):
     return [
         {**remedy, "missing": _missing(player, remedy["needs"])}
         for remedy in load_remedies()[0]
+        if not remedy["page"]
+        or (remedy["name"] in player["pages_found"] and wears(player, "herbal"))
     ]
 
 

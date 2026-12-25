@@ -25,7 +25,8 @@ SQLite, no JavaScript framework. Local play only: it needs real logins before go
 
 ## Files in `game/`
 - `app.py`: pages and routes. `templates/`: one file per page, `_*.html` are parts, `base.html` has the CSS.
-- `people.toml`, `campfire.toml`, `recipes.toml`: people, scenes and recipes, for editing without code.
+- `people.toml`, `campfire.toml`, `recipes.toml`, `artifacts.toml`: people, scenes,
+  recipes and artifacts, for editing without code.
 
 In `src/`:
 - `actions.py`: every player action goes through `handle_action`; trading, rest, training
@@ -37,6 +38,7 @@ In `src/`:
 - `bandits.py`, `stolen.py`, `contracts.py`: named bandits, stolen goods, notice board
 - `caravan.py`, `inventory_service.py`, `warehouse.py`: cargo, items, storage in Aleppo
 - `crafting.py`, `herbs.py`, `recipes.py`: own gear; remedies; reading `recipes.toml`
+- `artifacts.py`, `ruins.py`: rare finds with one effect; ruins on the road
 - `caravanserai.py`, `rooms.py`: the player's inn; `activities.py`: things to do in a city
 - `people.py`, `campfire.py`, `text_files.py`: read and use the two `.toml` files
 - `journal.py`: events as a story; `city_art.py`, `camp_art.py`: SVG; `tests.py`: all tests

@@ -1,0 +1,59 @@
+# The artifacts. Edit this file, save it, and it counts from the next find on. If
+# something is wrong in here, the Character page says what to fix, and every
+# artifact that is right still works. One that somebody owns keeps its old text.
+#
+# An artifact needs:
+#   name     must be unique. The game remembers finds by their name.
+#   story    a few short sentences
+#   effect   one of the lines below. It works while the artifact is worn.
+#
+#   dunes    you never get lost on the road
+#   samum    the samum does you no harm
+#   toll     robbers ask for half the toll
+#   cargo    robbers take half as much cargo
+#   camp     you can camp on short roads too
+#   rumour   you hear a true rumour whenever you arrive in a city
+#   alms     giving alms earns twice the standing
+#   herbal   you can make the remedies on the pages you have found. This book is
+#            found with its first page. Its pages are the remedies in
+#            recipes.toml with page = true.
+
+[[artifact]]
+name = "The Old Astrolabe"
+story = "A scholar in Baghdad built it for a journey to the edge of the world. The scholar came back after a week. The astrolabe kept going."
+effect = "dunes"
+
+[[artifact]]
+name = "The Endless Waterskin"
+story = "It has been drunk empty by three caravans and a very thirsty mule. In the morning it is always full. Nobody has dared to ask it how."
+effect = "samum"
+
+[[artifact]]
+name = "The Vizier's Seal"
+story = "The vizier is long forgotten, and so is his city. But robbers have good memories, and they still lower their voices when they see it."
+effect = "toll"
+
+[[artifact]]
+name = "The Silent Bell"
+story = "Hang it on a camel and nobody hears the camel. The owner before you lost eleven of them that way, and found them all again by walking into them."
+effect = "cargo"
+
+[[artifact]]
+name = "The Night Lantern"
+story = "It burns without oil, and only for those who are in no hurry. Around its light even a bare patch of road feels like a place to stay."
+effect = "camp"
+
+[[artifact]]
+name = "The Storyteller's Beads"
+story = "Ninety-nine beads, one for each story their owner knew. The hundredth story was about how the beads got lost. You are in it."
+effect = "rumour"
+
+[[artifact]]
+name = "The Almsgiver's Bowl"
+story = "A plain wooden bowl from the gate of Mosul. What is given from it counts twice, people say, because the giver has to bend down."
+effect = "alms"
+
+[[artifact]]
+name = "The Lost Herbal"
+story = "A hakim wrote down every cure between two rivers, and the wind took the book apart. The cover remembers where each page belongs."
+effect = "herbal"

@@ -170,6 +170,8 @@ def _remedy_problem(entry):
             return f"it needs heals = 30, or another number from 1 to {MAX_HEAL}."
     elif "heals" in entry:
         return 'only effect = "heal" can have heals.'
+    if type(entry.get("page", False)) is not bool:
+        return "page must be true, or left out."
     return _needs_problem(entry.get("needs"), HERBS)
 
 
@@ -181,4 +183,5 @@ def _remedy(entry):
         "heals": heals,
         "text": REMEDY_EFFECTS[entry["effect"]].format(heals=heals),
         "needs": entry["needs"],
+        "page": entry.get("page", False),  # learned from the Lost Herbal
     }

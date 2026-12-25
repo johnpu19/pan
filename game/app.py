@@ -27,6 +27,7 @@ from src.activities import (
     TOLL_SHARE,
     haggle_chance,
 )
+from src.artifacts import load_artifacts, wears
 from src.bandits import living_bandits
 from src.camp_art import night_scene
 from src.campfire import MIN_ROAD_DAYS, can_camp, load_scenes
@@ -89,6 +90,7 @@ from src.prices import MAX_PERCENT, RECOVERY_PERCENT_PER_DAY
 from src.recipes import load_recipes
 from src.roads import all_road_dangers
 from src.rooms import player_title
+from src.ruins import can_explore
 from src.stolen import stolen_from, waiting_goods
 from src.storage import (
     clear_message,
@@ -129,9 +131,10 @@ app.jinja_env.globals.update(
     describe_stats=describe_stats,
     item_name=item_name,
     item_template=item_template,
+    wears=wears,
 )
 
-SLOT_EMOJI = {"weapon": "⚔️", "head": "🪖", "chest": "🧥", "ring": "💍"}
+SLOT_EMOJI = {"weapon": "⚔️", "head": "🪖", "chest": "🧥", "ring": "💍", "artifact": "🏺"}
 
 
 @app.template_global()
@@ -324,6 +327,7 @@ def character():
         "character",
         loot=loot,
         breaks_into=lambda player: breaks_into,
+        artifact_problems=lambda player: load_artifacts()[1],
         MAX_REMEDIES=lambda player: MAX_REMEDIES,
     )
 
@@ -371,6 +375,7 @@ def world():
         inn_panel=inn_panel,
         **CRAFTING,
         can_camp=can_camp,
+        can_explore=can_explore,
         bandits=lambda player: {b["road_id"]: b for b in living_bandits()},
         road_name=lambda player: road_name,
         my_contracts=my_contracts,

@@ -27,6 +27,7 @@ DEFAULT_TRAVEL = {
     "inn_hosted": False,
     "hunted": False,  # one hunt per journey, see encounters.py
     "herbs_found": 0,  # at most two per journey, see herbs.py
+    "explored": False,  # one ruin per journey, see ruins.py
     "camped": False,  # one campfire per journey, see campfire.py
     "camp": None,  # tonight's scene, until the player travels on
     "encounter": None,  # {"enemy", "toll"} and for named bandits "bandit", "name", "trait"
@@ -58,6 +59,8 @@ DEFAULT_PLAYER = {
     "trade_xp": 0,
     "campfires_seen": [],  # titles from campfire.toml, oldest first
     "paid": {},  # average dirhams paid per unit of each good, see caravan.py
+    "artifacts_found": [],  # names from artifacts.toml, also of those sold since
+    "pages_found": [],  # remedies learned from the Lost Herbal, see artifacts.py
     "swift_journey": False,  # the next journey is a day shorter, see rooms.py
     "visit_trade_rep": 0,  # standing earned by trading since arriving here
     "base_stats": DEFAULT_BASE_STATS,
@@ -73,6 +76,7 @@ DEFAULT_PLAYER = {
         "chest": None,
         "ring_1": None,
         "ring_2": None,
+        "artifact": None,
     },
     "caravan": {"camels": 0, "cargo": {}},
     "travel": DEFAULT_TRAVEL,

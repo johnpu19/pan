@@ -1,5 +1,7 @@
 import uuid
 
+CRAFTED_ID = "crafted"  # gear the player made, see item_template
+
 # A sharpened weapon hits harder for its next fights, see activities.sharpen.
 SHARP_DAMAGE = 2
 SHARP_FIGHTS = 3
@@ -261,7 +263,7 @@ ITEM_TEMPLATES = {
 
 
 def create_item_instance(template_id, quantity=1):
-    if template_id not in ITEM_TEMPLATES:
+    if template_id not in ITEM_TEMPLATES and template_id != CRAFTED_ID:
         raise ValueError(f"Unknown template_id: {template_id}")
 
     return {
@@ -275,3 +277,29 @@ def create_item_instance(template_id, quantity=1):
 
 def get_template(template_id):
     return ITEM_TEMPLATES.get(template_id)
+
+
+def item_template(item):
+    """What this item is, or None.
+
+    Crafted gear carries its own copy, so editing recipes.toml never changes it.
+    """
+    return item.get("crafted") or get_template(item["template_id"])
+
+
+def item_name(item):
+    """The name, and for crafted gear who made it."""
+    name = item_template(item)["name"]
+    return f"{name}, made by {item['maker']}" if item.get("maker") else name
+
+
+def describe_stats(*sources):
+    """Stats added together as words: "5-8 damage, +2 strength"."""
+    total = {}
+    for source in sources:
+        for stat, value in (source or {}).items():
+            total[stat] = total.get(stat, 0) + value
+    words = []
+    if "damage_max" in total:
+        words.append(f"{total.pop('damage_min', 0)}-{total.pop('damage_max')} damage")
+    return ", ".join(words + [f"+{value} {stat}" for stat, value in total.items()])

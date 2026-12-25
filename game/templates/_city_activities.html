@@ -14,7 +14,7 @@
 {% if player.city == "damascus" %}
     <h3>Grindstone</h3>
     {% if weapon and weapon.sharp %}
-        <p>Your {{ ITEM_TEMPLATES[weapon.template_id].name }} is sharp for {{ weapon.sharp }} more fight{{ "s" if weapon.sharp != 1 }}.</p>
+        <p>Your {{ item_template(weapon).name }} is sharp for {{ weapon.sharp }} more fight{{ "s" if weapon.sharp != 1 }}.</p>
     {% endif %}
     {% if player.visit.sharpened %}
         <p>You have been at the grindstone on this visit.</p>
@@ -22,7 +22,7 @@
         <p>Equip a weapon and the smith can sharpen it.</p>
     {% elif weapon.sharp != SHARP_FIGHTS %}
         {{ form_start() }}
-            <div class="row"><span>Sharpen your {{ ITEM_TEMPLATES[weapon.template_id].name }} for {{ SHARPEN_COST | money }}:
+            <div class="row"><span>Sharpen your {{ item_template(weapon).name }} for {{ SHARPEN_COST | money }}:
                 +{{ SHARP_DAMAGE }} damage in its next {{ SHARP_FIGHTS }} fights, once per visit</span>
                 <button type="submit" name="action" value="Sharpen">Sharpen</button></div>
         </form>

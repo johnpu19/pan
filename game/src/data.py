@@ -12,6 +12,10 @@ CRAFTED = {"Robes": 55}
 
 ALL_GOODS = {**GOODS, **CRAFTED}
 
+# For crafting, see crafting.py. Every souq sells them at this price and none
+# buys them back. They weigh nothing and robbers ignore them.
+MATERIALS = {"Iron": 14, "Leather": 8, "Cloth": 5}
+
 # Every road has something worth carrying in both directions.
 SPECIALTIES = {
     "baghdad": {"makes": ["Dates", "Spices"], "wants": ["Carpets", "Incense"]},

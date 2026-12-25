@@ -28,6 +28,13 @@ from .camp_art import night_scene
 from .caravan import goods_owned, pack_free_space
 from .caravanserai import at_halfway, get_inn
 from .city_art import COLOURS, HEIGHT, PLACES, SPECIAL_NAMES, WIDTH, city_map
+from .crafting import (
+    BONUSES,
+    LOOT_MATERIALS,
+    breaks_into,
+    material_worth,
+    recipes_here,
+)
 from .contracts import (
     MAX_CONTRACTS,
     board,
@@ -37,8 +44,9 @@ from .contracts import (
 from .encounters import flee_chance, roll_encounter
 from .combat import FightResult, _collect_rewards, fight, fight_scene
 from .enemies import ENEMY_GENERATORS
-from .data import CITIES, GOODS, SPECIALTIES
-from .items import ITEM_TEMPLATES, create_item_instance
+from .data import CITIES, GOODS, MATERIALS, SPECIALTIES
+from .inventory_service import item_price
+from .items import ITEM_TEMPLATES, create_item_instance, item_name, item_template
 from .journal import SENTENCES, TIER_WORDS, journal, journal_page, write_note
 from .levels import add_xp
 from .map import MAP
@@ -46,6 +54,7 @@ from .money import format_money
 from .prices import get_pressure, move_price, percent_from_normal, price_trend, trade_total
 from .people import CONDITIONS, TIERS, load_people, talk, what_is_true
 from .player import clean_name, create_new_player, load_player, normalize_player
+from .recipes import load_recipes
 from .rooms import ROOMS, get_rooms, true_rumour
 from .stolen import bandit_takes, stolen_from, waiting_goods
 from .storage import data_folder, delete_save, execute, load_save, transaction, write_save
@@ -1267,6 +1276,199 @@ class RoomTests(InnTest):
         self.assertEqual(self.player["gold"], gold)
         self.assertEqual(self.player["trade_inventory"]["Silk"], 5)
         self.assertEqual(len(self.rooms()), 3)
+
+
+RECIPE = """
+[[recipe]]
+name = "{name}"
+made_in = "Damascus"
+slot = "{slot}"
+needs = {needs}
+{more}
+"""
+
+
+def recipe_text(name="Good", slot="head", needs="{ Iron = 1 }", more="stats = { luck = 1 }"):
+    return RECIPE.format(name=name, slot=slot, needs=needs, more=more)
+
+
+class CraftingFileTests(GameTest):
+    def file(self, text):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, "recipes.toml")
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(text)
+        patcher = patch("src.recipes.RECIPES_FILE", path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_shipped_recipes(self):
+        recipes, problems = load_recipes()
+        self.assertEqual(problems, [])
+        self.assertEqual(len(recipes), 10)
+        self.assertEqual({r["made_in"] for r in recipes}, {"damascus", "aleppo"})
+
+    def test_mistakes_are_explained_and_the_rest_still_works(self):
+        for bad, problem in (
+            ({"slot": "ring"}, "slot must be one of"),
+            ({"needs": "{}"}, "needs ingredients"),
+            ({"needs": "{ Gold = 1 }"}, "Gold is not one of"),
+            ({"needs": "{ Iron = 0 }"}, "from 1 to"),
+            ({"needs": "{ Iron = true }"}, "from 1 to"),
+            ({"needs": "{ Iron = 1, Leather = 1, Cloth = 1, Silk = 1 }"}, "at most 3"),
+            ({"more": ""}, "needs stats"),
+            ({"more": "stats = { strength = 1 }"}, "strength is not possible"),
+            ({"more": "stats = { damage_max = 9 }"}, "damage_max is not possible"),
+            ({"more": "stats = { armor = 3 }"}, "armor must be from 1 to 2"),
+            ({"more": "stats = { armor = 2, agility = 2 }"}, "add up to at most 3"),
+            ({"more": "damage = [1, 2]"}, "only weapons"),
+            ({"slot": "weapon", "more": ""}, "needs its damage"),
+            ({"slot": "weapon", "more": "damage = [5, 9]"}, "at most [5, 8]"),
+            ({"slot": "weapon", "more": "damage = [6, 2]"}, "needs its damage"),
+        ):
+            self.file(recipe_text() + recipe_text("Bad", **bad))
+            recipes, problems = load_recipes()
+            self.assertEqual([r["name"] for r in recipes], ["Good"], bad)
+            self.assertIn(problem, " ".join(problems))
+        self.file(recipe_text() + recipe_text())
+        self.assertIn("two recipes", load_recipes()[1][0])
+        self.file("[[recipe]")
+        self.assertEqual(load_recipes()[0], [])
+
+    def test_recipes_are_never_better_than_the_best_loot(self):
+        for recipe in load_recipes()[0]:
+            loot = [t["base_stats"] for t in ITEM_TEMPLATES.values()
+                    if t["equip_slot"] == recipe["slot"]]
+            for stat, value in recipe["base_stats"].items():
+                self.assertLessEqual(value, max(s.get(stat, 0) for s in loot))
+
+
+class CraftingTests(InnTest):
+    def setUp(self):
+        super().setUp()
+        self.crafter = new_player()
+        self.crafter.update(city="damascus", gold=1000)
+        self.crafter["materials"] = {material: 50 for material in MATERIALS}
+
+    def do(self, action, item_name=None, **more):
+        message, self.crafter = handle_action(action, self.crafter, item_name, **more)
+        return message
+
+    def craft(self, recipe="Damascus Blade", bonus="luck", name=None):
+        before = set(self.crafter["owned_items"])
+        message = self.do("Craft", recipe, bonus=bonus, gear_name=name)
+        made = set(self.crafter["owned_items"]) - before
+        return message, self.crafter["owned_items"][made.pop()] if made else None
+
+    def test_buying_materials(self):
+        self.assertEqual(self.do("BuyMaterial", "Iron", quantity=3), "Bought 3 Iron for 2 dinars 2 dirhams.")
+        self.assertEqual((self.crafter["gold"], self.crafter["materials"]["Iron"]), (958, 53))
+        self.assertIn("no such material", self.do("BuyMaterial", "Silk"))
+        self.assertIn("You need", self.do("BuyMaterial", "Iron", quantity=10_000))
+        self.crafter = on_the_road(self.crafter)
+        self.crafter["travel"]["encounter"] = None
+        self.assertIn("while traveling", self.do("BuyMaterial", "Iron"))
+
+    def test_loot_breaks_down_into_less_than_it_is_worth(self):
+        self.assertEqual(set(LOOT_MATERIALS), set(ITEM_TEMPLATES))
+        for template_id, template in ITEM_TEMPLATES.items():
+            worth = material_worth(LOOT_MATERIALS[template_id])
+            self.assertTrue(0 < worth <= template["value"], template_id)
+
+    def test_breaking_down(self):
+        item_id = give(self.crafter, "steel_saber")
+        self.assertIn("into 5 Iron, 1 Leather", self.do("BreakDown", item_id))
+        self.assertNotIn(item_id, self.crafter["owned_items"])
+        self.assertNotIn(item_id, self.crafter["inventory_ids"])
+        self.assertEqual(self.crafter["materials"], {"Iron": 55, "Leather": 51, "Cloth": 50})
+        self.assertIn("does not exist", self.do("BreakDown", item_id))
+        self.crafter = give_and_equip(self.crafter, "steel_saber")
+        self.assertIn("Take it off", self.do("BreakDown", self.crafter["equipment"]["weapon"]))
+
+    def test_making_a_named_blade(self):
+        message, item = self.craft(bonus="strength", name="  Falcon\n ")
+        self.assertIn("You made Falcon: 5-8 damage, +3 strength.", message)
+        self.assertEqual(item_name(item), "Falcon, made by Jan")
+        self.assertEqual(self.crafter["materials"], {"Iron": 38, "Leather": 48, "Cloth": 50})
+        before = compute_total_stats(self.crafter)
+        self.do("Equip", item["instance_id"])
+        after = compute_total_stats(self.crafter)
+        self.assertEqual(after["strength"], before["strength"] + 3)
+        self.assertEqual(after["damage_max"], before["damage_max"] + 8)
+        self.assertEqual(recent_events("damascus")[0]["summary"],
+                         "Jan made a Damascus Blade in Damascus.")
+
+    def test_a_name_is_optional_and_short(self):
+        self.assertEqual(item_name(self.craft()[1]), "Damascus Blade, made by Jan")
+        self.assertEqual(len(item_template(self.craft(name="x" * 99)[1])["name"]), 30)
+
+    def test_refusals_cost_nothing(self):
+        before = dict(self.crafter["materials"])
+        self.assertIn("cannot make that here", self.craft("Weaver's Turban")[0])
+        self.assertIn("Choose one of the bonuses", self.craft(bonus="armor")[0])
+        self.assertIn("Choose one of the bonuses", self.craft(bonus=None)[0])
+        self.assertEqual(self.crafter["materials"], before)
+        self.crafter["materials"]["Iron"] = 5
+        self.assertIn("still need 7 Iron.", self.craft()[0])
+        self.assertEqual(self.crafter["owned_items"], {})
+
+    def test_where_things_are_made(self):
+        for city, count in (("damascus", 6), ("aleppo", 4), ("baghdad", 0), ("mosul", 0)):
+            self.crafter["city"] = city
+            self.assertEqual(len(recipes_here(self.crafter)), count)
+
+    def test_the_workshop_makes_everything(self):
+        self.assertEqual(recipes_here(self.player), [])
+        self.act("BuildInn")
+        change_rep("a", "mosul", 85)
+        self.player.update(level=8, gold=10_000)
+        self.assertEqual(recipes_here(self.player), [])
+        self.act("BuildRoom", "Workshop")
+        self.assertEqual(len(recipes_here(self.player)), 10)
+        self.player["materials"]["Cloth"] = 9
+        message, self.player = handle_action(
+            "Craft", self.player, "Weaver's Turban", bonus="luck")
+        self.assertIn("You made", message)
+
+    def test_crafting_never_makes_a_profit(self):
+        """Buy the materials, make it, sell it or break it down: always a loss."""
+        for recipe in load_recipes()[0]:
+            for bonus, _ in BONUSES:
+                self.crafter = new_player()
+                self.crafter.update(city=recipe["made_in"], gold=1000)
+                change_rep("a", recipe["made_in"], 200)  # the best prices there are
+                for material, quantity in recipe["needs"].items():
+                    self.do("BuyMaterial", material, quantity=quantity)
+                _, item = self.craft(recipe["name"], bonus)
+                self.assertLess(material_worth(breaks_into(item)),
+                                material_worth(recipe["needs"]))
+                self.do("SellItem", item["instance_id"])
+                self.assertLess(self.crafter["gold"], 1000, recipe["name"])
+
+    def test_loot_is_never_worth_more_as_crafted_gear(self):
+        """Gear sells for half its materials, so breaking loot down first never pays."""
+        for template_id, materials in LOOT_MATERIALS.items():
+            self.assertLessEqual(material_worth(materials) // 2,
+                                 item_price(ITEM_TEMPLATES[template_id]))
+
+    def test_sell_all_loot_keeps_crafted_gear(self):
+        _, item = self.craft()
+        give(self.crafter, "rusty_dagger")
+        self.assertIn("Sold 1 item(s)", self.do("SellLoot"))
+        self.assertIn(item["instance_id"], self.crafter["inventory_ids"])
+
+    def test_gear_outlives_its_recipe(self):
+        _, item = self.craft()
+        with patch("src.crafting.load_recipes", return_value=([], [])):
+            self.do("Equip", item["instance_id"])
+            self.assertEqual(self.crafter["equipment"]["weapon"], item["instance_id"])
+            write_save("a", self.crafter)
+            self.assertEqual(load_player("a")[0], self.crafter)
+
+    def test_old_saves_get_empty_materials(self):
+        self.assertEqual(normalize_player({"gold": 5})["materials"],
+                         {"Iron": 0, "Leather": 0, "Cloth": 0})
 
 
 def put_bandit(road="baghdad-mosul", trait="Tough", name="Zahir the Grey"):
@@ -3214,6 +3416,22 @@ class PageTests(WebTest):
     def strip(html):
         start = html.index('<div class="strip">')
         return html[start:html.index("</div>", start)]
+
+
+    def test_crafting_pages(self):
+        def prepare(player):
+            player["city"] = "damascus"
+            player["materials"].update(Iron=20, Leather=5)
+        self.change(prepare)
+        self.assertIn("Materials", self.page("/city?place=souq"))
+        self.assertIn("Damascus Blade", self.page("/city?place=special"))
+        self.client.post("/action", data={
+            "action": "Craft", "item_name": "Damascus Blade", "bonus": "luck",
+            "gear_name": "<b>Falcon</b>", "return_to": "city", "place": "special"})
+        page = self.page("/character")
+        self.assertIn("&lt;b&gt;Falcon&lt;/b&gt;, made by Traveler", page)
+        self.assertIn("5-8 damage, +2 strength, +1 luck", page)
+        self.assertIn("Break down (6 Iron, 1 Leather)", page)
 
 
 class StartScreenTests(WebTest):

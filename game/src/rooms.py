@@ -42,7 +42,7 @@ ROOMS = {
     "Workshop": {
         "standing": RESPECTED,
         "cost": 800,
-        "text": f"turns {SILK_PER_ROBE} Silk into 1 robe; robes sell well everywhere",
+        "text": f"turns {SILK_PER_ROBE} Silk into 1 robe; robes sell well everywhere. Makes every recipe too",
     },
     "Majlis": {
         "standing": HONOURED,

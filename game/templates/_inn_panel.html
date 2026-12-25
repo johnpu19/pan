@@ -36,6 +36,8 @@
             <button type="submit" name="action" value="MakeRobes">Make Robes ({{ inn_panel.silk_per_robe }} Silk each)</button>
         </form>
     {% endif %}
+    {% set return_to = "world" %}
+    {% include "_crafting.html" %}
     {% if "Majlis" in inn_panel.rooms %}
         {% if inn_panel.hosted %}
             <p>You have hosted guests on this journey.</p>

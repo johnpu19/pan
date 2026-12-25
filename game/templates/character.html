@@ -33,24 +33,13 @@
                         <strong>{{ slot }}</strong>:
 
                         {% if item_id and item_id in player.owned_items %}
-                            {% set template = ITEM_TEMPLATES[player.owned_items[item_id].template_id] %}
+                            {% set item = player.owned_items[item_id] %}
+                            {% set template = item_template(item) %}
 
-                            {{ icon(template) }} {{ template.name }}
+                            {{ icon(template) }} {{ item_name(item) }}
 {% set sharp = player.owned_items[item_id].sharp %}{% if sharp %}(sharp for {{ sharp }} more fight{{ "s" if sharp != 1 }}){% endif %}
 
-                            {% if template.base_stats %}
-                                (
-                                {% for stat, value in template.base_stats.items() %}
-                                    {% if stat == "damage_min" %}
-                                        {{ value }}-
-                                    {% elif stat == "damage_max" %}
-                                        {{ value }} DMG
-                                    {% else %}
-                                        {{ stat|capitalize }} +{{ value }}
-                                    {% endif %}
-                                {% endfor %}
-                                )
-                            {% endif %}
+                            ({{ describe_stats(template.base_stats, item.bonus_stats) }})
 
                             <form method="post" action="{{ url_for('action') }}" class="inline-form">
                                 <input type="hidden" name="return_to" value="character">
@@ -74,7 +63,7 @@
         {% if loot %}
             {% set loot_total = loot.values() | sum | money %}
             <form method="post" action="{{ url_for('action') }}"
-                onsubmit="return confirm('Sell {{ loot | length }} item(s) for {{ loot_total }}? Equipped items are kept.')">
+                onsubmit="return confirm('Sell {{ loot | length }} item(s) for {{ loot_total }}? Equipped items and gear you made are kept.')">
                 <input type="hidden" name="return_to" value="character">
                 <button type="submit" name="action" value="SellLoot">Sell all loot ({{ loot | length }} item(s), {{ loot_total }})</button>
             </form>
@@ -84,26 +73,14 @@
                 {% for item_id in player.inventory_ids %}
                     {% if item_id in player.owned_items %}
                         {% set item = player.owned_items[item_id] %}
-                        {% set template = ITEM_TEMPLATES[item.template_id] %}
+                        {% set template = item_template(item) %}
 
                         <li>
-                            {{ icon(template) }} {{ template.name }}
+                            {{ icon(template) }} {{ item_name(item) }}
                             — Value: {{ template.value | money }}
                             — Sell: {{ (template.value // 2) | money }}
 
-                            {% if template.base_stats %}
-                                (
-                                {% for stat, value in template.base_stats.items() %}
-                                    {% if stat == "damage_min" %}
-                                        {{ value }}-
-                                    {% elif stat == "damage_max" %}
-                                        {{ value }} DMG
-                                    {% else %}
-                                        {{ stat|capitalize }} +{{ value }}
-                                    {% endif %}
-                                {% endfor %}
-                                )
-                            {% endif %}
+                            ({{ describe_stats(template.base_stats, item.bonus_stats) }})
 
                             {% if template.equip_slot %}
                                 <form method="post" action="{{ url_for('action') }}" class="inline-form">
@@ -120,6 +97,16 @@
                                 <input type="hidden" name="item_name" value="{{ item_id }}">
                                 <button type="submit">Sell</button>
                             </form>
+
+                            {% set materials = breaks_into(item) %}
+                            {% if materials %}
+                            <form method="post" action="{{ url_for('action') }}" class="inline-form">
+                                <input type="hidden" name="return_to" value="character">
+                                <input type="hidden" name="action" value="BreakDown">
+                                <input type="hidden" name="item_name" value="{{ item_id }}">
+                                <button type="submit">Break down ({{ describe_goods(materials) }})</button>
+                            </form>
+                            {% endif %}
 
                             <form method="post" action="{{ url_for('action') }}" class="inline-form">
                                 <input type="hidden" name="return_to" value="character">
@@ -145,6 +132,9 @@
                 <li>{{ item }}: {{ qty }} in pack, {{ player.caravan.cargo.get(item, 0) }} on camels</li>
             {% endfor %}
         </ul>
+        <h3>Materials</h3>
+        <p>{% for material, quantity in player.materials.items() %}{{ quantity }} {{ material }}{% if not loop.last %}, {% endif %}{% endfor %}.
+            They weigh nothing, and robbers ignore them.</p>
     </div>
 
 {% endblock %}

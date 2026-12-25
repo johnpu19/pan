@@ -1,6 +1,6 @@
 from .caravan import goods_owned
 from .data import CITIES, CRAFTED
-from .items import SHARP_DAMAGE, get_template
+from .items import SHARP_DAMAGE, item_template
 from .prices import percent_from_normal, price_factor, price_trend
 from .stats import merge_stats, derive_stats_from_base
 from .world import get_rep
@@ -29,7 +29,7 @@ def get_equipment_bonus_stats(player):
         if not item:
             continue
 
-        template = get_template(item["template_id"])
+        template = item_template(item)
         if not template:
             continue
 
